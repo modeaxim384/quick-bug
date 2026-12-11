@@ -83,7 +83,7 @@
     chevron: 'm7 10 5 5 5-5',
     external: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
     copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
-    settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
+    settings: 'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z', // a gear (Lucide, ISC licence)
     pointer: 'M5 3l14 7-6.5 2L10 19z',
   };
 
@@ -208,6 +208,9 @@
       autocomplete: 'off', spellcheck: 'true', 'aria-label': "What's wrong?",
     });
     const send = h('button', { class: 'send', type: 'submit', title: 'File bug (Enter)' }, h('span', { text: 'File bug' }), h('span', { class: 'enter', 'aria-hidden': 'true', text: '↵' }));
+    const settingsButton = h('button', {
+      class: 'icon-btn settings', type: 'button', title: 'Settings and recent bugs', 'aria-label': 'Settings', onclick: openSettings,
+    }, icon('settings', 18));
     const closeButton = h('button', {
       class: 'icon-btn', type: 'button', title: 'Cancel (Esc)', 'aria-label': 'Cancel', onclick: () => cancel(),
     }, icon('x', 18));
@@ -347,7 +350,7 @@
 
     const form = h('form', { class: 'dock', 'aria-label': 'Quick Bug' },
       panel,
-      h('div', { class: 'row' }, input, send, closeButton),
+      h('div', { class: 'row' }, input, send, settingsButton, closeButton),
       h('div', { class: 'chips' }, repoSlot, h('div', { class: 'attached' }, shotChip, listChips, video)),
       notices,
       datalist);

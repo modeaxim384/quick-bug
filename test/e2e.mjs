@@ -223,6 +223,14 @@ try {
     await chip('network').click();
     assert.equal(await panel.isVisible(), false);
   });
+  await check('the Settings button in the capture screen opens the settings page', async () => {
+    const settingsInFront = () => sw.evaluate(async () => (await chrome.tabs.query({ active: true })).some((t) => t.url?.endsWith('/options.html')));
+    assert.equal(await settingsInFront(), false);
+    await page.locator('quick-bug-ui .icon-btn.settings').click();
+    await until('the settings page in front', settingsInFront, 5000);
+    await page.bringToFront();
+    assert.ok(await titleInput.isVisible(), 'the capture screen closed');
+  });
   await page.locator('quick-bug-ui input.repo-input').fill('acme/shop');
   await titleInput.click();
   const keysBefore = await page.evaluate(() => window.pageKeys);

@@ -185,6 +185,16 @@ try {
     assert.match(await chip('network').textContent(), /^\d+ failed requests?$/);
     assert.equal(await page.locator('quick-bug-ui .chip.video').count(), 0, 'a video item');
   });
+  await check('the Settings button in the capture screen opens the settings page', async () => {
+    // Firefox put the settings page opened earlier in a window of its own: close it first.
+    const settingsTabs = () => bg(`return (await chrome.tabs.query({})).filter((t) => t.url?.endsWith('/options.html')).map((t) => t.id);`);
+    await bg('await chrome.tabs.remove(arg); return true;', await settingsTabs());
+    await until('no settings page', async () => (await settingsTabs()).length === 0, 5000);
+    await page.locator('quick-bug-ui .icon-btn.settings').click();
+    await until('the settings page', async () => (await settingsTabs()).length === 1, 5000);
+    await page.bringToFront();
+    assert.ok(await titleInput.isVisible(), 'the capture screen closed');
+  });
   await page.locator('quick-bug-ui input.repo-input').fill('acme/shop');
   await titleInput.click();
   const keysBefore = await page.evaluate(() => window.pageKeys);

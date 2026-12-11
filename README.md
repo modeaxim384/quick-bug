@@ -112,6 +112,7 @@ Remove Quick Bug from the extensions page (`about:addons` in Firefox). That also
 | Type, then **Enter** | File it. Nothing marked means the whole screen is sent |
 | **×** on a box, or **Backspace** with no text | Remove a box |
 | **Esc** | Cancel |
+| **⚙** in the capture screen, or right-click the icon → *Settings and recent bugs* | Open the settings: GitHub, sites and repos, and bugs waiting to be filed |
 
 Under the text box, Quick Bug lists what goes into the issue: the screenshot, how many steps, console errors and failed requests were recorded, and whether there's video. Click an item to see its list before you file. Click the repo name to file somewhere else.
 
