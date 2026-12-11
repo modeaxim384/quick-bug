@@ -105,3 +105,7 @@ extension/
   options.*            the settings page
 test/                  automated test, fake GitHub and test page
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
