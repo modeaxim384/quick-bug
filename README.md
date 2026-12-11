@@ -33,13 +33,13 @@ The first time you file a bug on a new site (say `http://localhost:3000`), Quick
 | **×** on a box, or **Backspace** with no text | Remove a box |
 | **Esc** | Cancel |
 
-Under the text box, chips show what goes into the issue: the screenshot, how many steps, console errors and failed requests were recorded, and whether there's video. Click a chip to see its list before you file. Click the repo name to file somewhere else.
+Under the text box, Quick Bug lists what goes into the issue: the screenshot, how many steps, console errors and failed requests were recorded, and whether there's video. Click an item to see its list before you file. Click the repo name to file somewhere else.
 
 A message in the corner says *Filed #42 in owner/repo*, with buttons to open the issue or copy its link. Your list of bugs to work through is the repo's **Issues** tab, filtered by the `bug` label.
 
 ## Instant replay
 
-Press **⌥⇧R** (or right-click the icon → *Instant replay on/off for this tab*) on a tab to start recording it. You can also click **Turn on** on the *No video* chip in the capture screen: your next bug on that tab gets video. The icon shows a red **REC** on that tab. Quick Bug keeps only the last 30 seconds, in memory, so you can leave it running while you test. When you file a bug, those 30 seconds are attached as a video. Press **⌥⇧R** again to stop.
+Press **⌥⇧R** (or right-click the icon → *Instant replay on/off for this tab*) on a tab to start recording it. You can also click **Turn on** next to *No video* in the capture screen: your next bug on that tab gets video. The icon shows a red **REC** on that tab. Quick Bug keeps only the last 30 seconds, in memory, so you can leave it running while you test. When you file a bug, those 30 seconds are attached as a video. Press **⌥⇧R** again to stop.
 
 Replay records one tab at a time, video only (no sound), and turns off when you close the tab or quit Chrome.
 
