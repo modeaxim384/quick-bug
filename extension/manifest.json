@@ -1,0 +1,59 @@
+{
+  "manifest_version": 3,
+  "name": "Quick Bug",
+  "version": "1.0.0",
+  "description": "Mark a bug, type one line: it's filed on GitHub with a screenshot, console errors, failed requests, your steps and a replay.",
+  "minimum_chrome_version": "116",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "Quick Bug: capture a bug",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "options_page": "options.html",
+  "permissions": [
+    "activeTab",
+    "alarms",
+    "contextMenus",
+    "offscreen",
+    "scripting",
+    "storage",
+    "tabCapture",
+    "unlimitedStorage"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "commands": {
+    "capture-bug": {
+      "suggested_key": { "default": "Alt+Shift+B" },
+      "description": "Capture a bug on this page"
+    },
+    "toggle-replay": {
+      "suggested_key": { "default": "Alt+Shift+R" },
+      "description": "Turn instant replay on or off for this tab"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content/page-hooks.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content/recorder.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

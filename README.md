@@ -1,0 +1,98 @@
+# Quick Bug
+
+A Chrome extension for manual testing. When something breaks, press **⌥⇧B**, drag a box over the problem, type one line and press **Enter**. Quick Bug files it as a GitHub issue in your app's repo with:
+
+- a screenshot with your boxes drawn in red
+- the page address, time, browser and window size
+- your last steps on the page (clicks, typing, page changes)
+- console errors and warnings
+- failed network requests
+- the last 30 seconds of video, if instant replay is on
+
+There's no server to run and nothing to install besides the extension.
+
+## Set up (once)
+
+1. **Load the extension.** Open `chrome://extensions`, turn on **Developer mode** (top right), click **Load unpacked** and pick the `extension` folder in this repo. Pin the red bug icon to the toolbar so it's easy to find. The settings page opens on its own.
+2. **Connect GitHub.** On the settings page, follow the steps under *Connect GitHub*:
+   - Open [GitHub: new fine-grained token](https://github.com/settings/personal-access-tokens/new).
+   - **Resource owner:** you, or the organization that owns your app's repo. An organization may have to approve the token.
+   - **Repository access:** *Only select repositories*, then pick the repos you test.
+   - **Permissions:** *Contents: Read and write* and *Issues: Read and write*.
+   - Generate the token, paste it into Quick Bug and click **Save**. It should say *Connected as @you*.
+3. **Reload any tabs** that were open before you installed Quick Bug, so it can record steps and errors in them.
+
+The first time you file a bug on a new site (say `http://localhost:3000`), Quick Bug asks which repo it belongs to and remembers it. You can change this under *Sites and repos* in the settings.
+
+## Filing a bug
+
+| Do this | To |
+| --- | --- |
+| **⌥⇧B** or click the icon | Freeze the page and open the capture screen |
+| Drag on the page | Mark the problem (as many boxes as you like) |
+| Type, then **Enter** | File it. Nothing marked means the whole screen is sent |
+| **Backspace** with no text | Remove the last box |
+| **Esc** | Cancel |
+
+A message in the corner says *Filed #42 in owner/repo* with a link to the issue. Your list of bugs to work through is the repo's **Issues** tab, filtered by the `bug` label.
+
+## Instant replay
+
+Press **⌥⇧R** (or right-click the icon → *Instant replay on/off for this tab*) on a tab to start recording it. The icon shows a red **REC** on that tab. Quick Bug keeps only the last 30 seconds, in memory, so you can leave it running while you test. When you file a bug, those 30 seconds are attached as a video. Press **⌥⇧R** again to stop.
+
+Replay records one tab at a time, video only (no sound), and turns off when you close the tab or quit Chrome.
+
+To change the shortcuts, go to `chrome://extensions/shortcuts`.
+
+## Where things go
+
+Each bug becomes:
+
+- **An issue** in the repo, labelled `bug`, showing the screenshot and linking the video.
+- **A folder** in that repo: `bug-reports/2026-12-11_142530_save-button-does-nothing/` with `report.md`, `screenshot.png` and `replay.webm`. These folders live on a separate branch called `bug-reports` that holds only bug files. It never touches `main` or your other branches, and you never need to merge it.
+
+If GitHub can't be reached (you're offline, or GitHub is having trouble), the bug is saved in Chrome and filed automatically later. Retries come after 1, 2, 4, 8 and 16 minutes, then every 30 minutes. If the token is wrong or missing, the bug waits in *Recent bugs* on the settings page (right-click the icon → *Settings and recent bugs*). Saving a new token files it, or you can retry or delete it there. A number on the icon shows how many bugs are waiting.
+
+## Privacy
+
+- Steps, console errors and requests stay in the tab's memory and are only sent when you file a bug. They go to GitHub and nowhere else.
+- What you type into password fields, card fields and fields that look sensitive (token, secret, PIN, one-time code…) is never recorded. The step just says *Typed into "Password" (value hidden)*.
+- The screenshot and replay show whatever is on screen in that tab, so close anything private first. Replay records only the tab you turned it on for.
+- The GitHub token is stored in this Chrome profile only.
+
+## Limits
+
+- Works on `http` and `https` pages, not on `chrome://` pages or the Chrome Web Store.
+- The repo needs at least one commit before bugs can be filed to it.
+- Only the top page is recorded, not iframes inside it.
+- The last 15 steps, 20 console messages and 15 failed requests are kept.
+
+## Tests
+
+The test loads the extension into a real Chromium, files bugs on a small test page with planted problems, and checks what reaches a fake GitHub that runs inside the test. Nothing is sent to the real GitHub.
+
+```bash
+npm install
+npx playwright install chromium
+npm test
+```
+
+Use `HEADED=1 npm test` to watch it run. Screenshots, the issue text and videos from the last run are saved in `test/.out/`.
+
+## Files
+
+```
+extension/
+  manifest.json        permissions, shortcuts
+  background.js        capture, filing, retries, replay on/off
+  content/page-hooks.js  catches console errors and failed requests in the page
+  content/recorder.js    keeps the short log of steps, errors and requests
+  content/overlay.js     the capture screen and the corner messages
+  lib/github.js        GitHub API: commit files to the bug-reports branch, open the issue
+  lib/report.js        writes the issue text and report.md
+  lib/replay.js        keeps the last 30 seconds of video
+  lib/webm.js          writes the video file
+  offscreen.*          runs the replay recorder
+  options.*            the settings page
+test/                  automated test, fake GitHub and test page
+```

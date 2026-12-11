@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quick Bug settings</title>
+  <link rel="stylesheet" href="options.css">
+  <script type="module" src="options.js"></script>
+</head>
+<body>
+  <main>
+    <header class="top">
+      <img src="icons/icon-48.png" alt="" width="44" height="44">
+      <div>
+        <h1>Quick Bug</h1>
+        <p class="lead">Mark a bug, type one line, press Enter. It's filed as a GitHub issue with a screenshot, console errors, failed requests, your steps and a replay.</p>
+      </div>
+    </header>
+
+    <section class="keys">
+      <p><kbd id="key-capture">⌥⇧B</kbd> or click the toolbar icon: capture a bug</p>
+      <p><kbd id="key-replay">⌥⇧R</kbd> or right-click the icon: instant replay on or off for a tab</p>
+      <button type="button" class="link" id="change-keys">Change shortcuts</button>
+    </section>
+
+    <section class="card">
+      <h2><span class="step">1</span> Connect GitHub</h2>
+      <p>Quick Bug files issues with a fine-grained token. The token stays in this browser.</p>
+      <ol class="how">
+        <li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub: new fine-grained token</a>.</li>
+        <li><b>Repository access:</b> Only select repositories, then pick the repos you test.</li>
+        <li><b>Permissions:</b> Contents: Read and write. Issues: Read and write.</li>
+        <li>Generate the token and paste it below.</li>
+      </ol>
+      <form id="token-form" class="row">
+        <input id="token" type="password" placeholder="github_pat_…" autocomplete="off" spellcheck="false" aria-label="GitHub token">
+        <button type="submit">Save</button>
+        <button type="button" id="token-test" class="secondary">Test</button>
+        <button type="button" id="token-remove" class="secondary">Remove</button>
+      </form>
+      <p id="token-status" class="status" role="status"></p>
+    </section>
+
+    <section class="card">
+      <h2><span class="step">2</span> Sites and repos</h2>
+      <p>Each site files to one repo. The first time you capture on a new site, Quick Bug asks which repo.</p>
+      <div id="sites"></div>
+      <form id="site-form" class="row">
+        <input id="site-origin" placeholder="http://localhost:3000" spellcheck="false" aria-label="Site address">
+        <input id="site-repo" placeholder="owner/repo" list="repo-options" spellcheck="false" aria-label="GitHub repo">
+        <button type="submit" class="secondary">Add</button>
+      </form>
+      <datalist id="repo-options"></datalist>
+      <p id="site-status" class="status" role="status"></p>
+    </section>
+
+    <section class="card">
+      <h2>Recent bugs</h2>
+      <p>Your full list is each repo's Issues tab. A bug that couldn't be filed waits here and is retried.</p>
+      <div id="bugs"></div>
+    </section>
+
+    <details class="card">
+      <summary>Advanced</summary>
+      <form id="advanced-form" class="stack">
+        <label>Labels for new issues, comma separated
+          <input id="labels" placeholder="bug" spellcheck="false">
+        </label>
+        <label>GitHub API address (change only for GitHub Enterprise Server)
+          <input id="api-base" placeholder="https://api.github.com" spellcheck="false">
+        </label>
+        <div class="row"><button type="submit" class="secondary">Save</button><span id="advanced-status" class="status"></span></div>
+      </form>
+    </details>
+
+    <p class="footnote">Each bug's report, screenshot and replay go to <code>bug-reports/</code> on a separate <code>bug-reports</code> branch of the repo. Your other branches are never touched.</p>
+  </main>
+</body>
+</html>
