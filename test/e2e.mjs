@@ -70,6 +70,16 @@ try {
     await chrome.storage.local.set({ token: 'test-token', apiBase: api, webBase: `${api}/web`, siteRepos: {}, labels: ['bug'] });
   }, github.url);
 
+  // Chrome only fills an extension's Errors list (chrome://extensions) in developer mode, which
+  // you need for an unpacked extension. Turn it on, as it is in a real setup.
+  const extensionsPage = await context.newPage();
+  await extensionsPage.goto('chrome://extensions');
+  const developerPrivate = (method, ...args) =>
+    extensionsPage.evaluate(([m, a]) => new Promise((resolve) => chrome.developerPrivate[m](...a, resolve)), [method, args]);
+  await developerPrivate('updateProfileConfiguration', { inDeveloperMode: true });
+  // "Load unpacked" also turns on "Collect errors" for the extension; loading it from the command line doesn't.
+  await developerPrivate('updateExtensionConfiguration', { extensionId, errorCollection: true });
+
   const tabIdOf = (prefix) => sw.evaluate(async (p) => (await chrome.tabs.query({})).find((t) => t.url?.startsWith(p))?.id, prefix);
   const bugsInDb = () => sw.evaluate(() => new Promise((resolve, reject) => {
     const request = indexedDB.open('quick-bug');
@@ -422,7 +432,32 @@ try {
     assert.ok(video.lit > 0, 'the frame is black');
   });
 
-  // ------------------------------------------------------------ 7. settings page
+  // ------------------------------------------------------------ 7. Chrome's Errors list for the extension
+  console.log("Chrome's Errors list for Quick Bug");
+  await page.bringToFront();
+  const unhandled = await page.evaluate(() => new Promise((resolve) => {
+    window.addEventListener('unhandledrejection', (event) => resolve(String(event.reason)), { once: true });
+    setTimeout(() => resolve('nothing'), 5000);
+    console.warn('App warning for the test');
+    console.error('App error for the test');
+    fetch('http://127.0.0.1:9/nothing-here'); // fails, and nobody handles it
+  }));
+  await check('a failed fetch nobody handles still reaches the app as an unhandled rejection', async () => {
+    assert.match(unhandled, /Failed to fetch/);
+  });
+  // A real error from Quick Bug itself, to show the list is being filled
+  await sw.evaluate(() => console.error('Quick Bug test: an error from the extension itself'));
+  await page.waitForTimeout(1500);
+  await check("the app's console messages and failed requests are not listed as Quick Bug errors", async () => {
+    const info = await developerPrivate('getExtensionInfo', extensionId);
+    const errors = (info.runtimeErrors || []).map((e) => `${e.message}   [source: ${e.source}]`);
+    fs.writeFileSync(path.join(outDir, 'extension-errors.txt'), `${errors.join('\n')}\n`);
+    assert.ok(errors.some((e) => e.includes('an error from the extension itself')), `Chrome isn't collecting errors, so this check proves nothing:\n${errors.join('\n')}`);
+    const fromApp = errors.filter((e) => /App (warning|error) for the test|Save failed|Failed to fetch|TypeError/.test(e));
+    assert.deepEqual(fromApp, [], 'app messages listed under Quick Bug');
+  });
+
+  // ------------------------------------------------------------ 8. settings page
   console.log('Settings page');
   const options = await context.newPage();
   await options.goto(`chrome-extension://${extensionId}/options.html`);

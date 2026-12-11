@@ -85,19 +85,22 @@
       } catch {
         // keep defaults
       }
-      const result = nativeFetch.apply(this, arguments);
-      result.then(
+      // The app gets a promise that settles exactly like fetch's own, so a failure nobody handles
+      // still shows up as "Uncaught (in promise)" for the app, as it would without Quick Bug.
+      return nativeFetch.apply(this, arguments).then(
         (response) => {
           if (response.status >= 400) {
             emit({ kind: 'network', method: method.toUpperCase(), url, status: response.status, statusText: response.statusText, ms: Math.round(performance.now() - started) });
           }
+          return response;
         },
         (error) => {
-          if (error && error.name === 'AbortError') return;
-          emit({ kind: 'network', method: method.toUpperCase(), url, status: 'failed', statusText: clip(String((error && error.message) || error), 120), ms: Math.round(performance.now() - started) });
+          if (!(error && error.name === 'AbortError')) {
+            emit({ kind: 'network', method: method.toUpperCase(), url, status: 'failed', statusText: clip(String((error && error.message) || error), 120), ms: Math.round(performance.now() - started) });
+          }
+          throw error;
         },
       );
-      return result;
     };
   }
 
@@ -161,3 +164,13 @@
   window.addEventListener('popstate', navigated);
   window.addEventListener('hashchange', navigated);
 })();
+
+// The wrappers above sit on the stack whenever the page calls console.error/warn, fetch or
+// history.pushState, so without the two lines below Chrome would list the page's own messages as
+// Quick Bug errors on chrome://extensions, and DevTools would show this file as their source.
+// sourceURL gives this script a name that isn't an extension address, so Chrome doesn't file
+// them under Quick Bug. The source map marks it for DevTools' ignore list ("x_google_ignoreList"),
+// so DevTools skips it and shows the line in your app that made the call. Decoded, the map is:
+// {"version":3,"file":"page-hooks.js","sources":["quick-bug-page-hooks.js"],"sourcesContent":["// Quick Bug's page hooks listen to console errors, failed requests and in-app navigation.\n// DevTools hides them from stack traces, so your app's own code shows as the source.\n// The code is in the Quick Bug extension folder: content/page-hooks.js\n"],"names":[],"mappings":"AAAA","x_google_ignoreList":[0]}
+//# sourceURL=quick-bug://page-hooks.js
+//# sourceMappingURL=data:application/json;charset=utf-8;base64,eyJ2ZXJzaW9uIjozLCJmaWxlIjoicGFnZS1ob29rcy5qcyIsInNvdXJjZXMiOlsicXVpY2stYnVnLXBhZ2UtaG9va3MuanMiXSwic291cmNlc0NvbnRlbnQiOlsiLy8gUXVpY2sgQnVnJ3MgcGFnZSBob29rcyBsaXN0ZW4gdG8gY29uc29sZSBlcnJvcnMsIGZhaWxlZCByZXF1ZXN0cyBhbmQgaW4tYXBwIG5hdmlnYXRpb24uXG4vLyBEZXZUb29scyBoaWRlcyB0aGVtIGZyb20gc3RhY2sgdHJhY2VzLCBzbyB5b3VyIGFwcCdzIG93biBjb2RlIHNob3dzIGFzIHRoZSBzb3VyY2UuXG4vLyBUaGUgY29kZSBpcyBpbiB0aGUgUXVpY2sgQnVnIGV4dGVuc2lvbiBmb2xkZXI6IGNvbnRlbnQvcGFnZS1ob29rcy5qc1xuIl0sIm5hbWVzIjpbXSwibWFwcGluZ3MiOiJBQUFBIiwieF9nb29nbGVfaWdub3JlTGlzdCI6WzBdfQ==
