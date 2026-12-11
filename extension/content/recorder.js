@@ -116,7 +116,32 @@
     const s = String(value ?? '').replace(/\s+/g, ' ').trim();
     return s.length > max ? `${s.slice(0, max - 1)}…` : s;
   };
-  const textOf = (el) => clean((el?.textContent || '').slice(0, 300));
+  // innerText keeps the gaps between blocks ("Welcome back Sign in"), textContent runs them together.
+  const textOf = (el, max) => clean(String(el?.innerText ?? el?.textContent ?? '').slice(0, 300), max);
+
+  // A short name for something with text inside: its text if short, else its heading.
+  function shortTextOf(el) {
+    const text = textOf(el, 300);
+    if (text.length <= 50) return text;
+    const heading = el.querySelector('h1, h2, h3, h4, h5, h6, [role=heading], legend, strong, b');
+    const name = heading && textOf(heading);
+    return name || clean(text);
+  }
+
+  const pointer = (el) => getComputedStyle(el).cursor === 'pointer';
+  const isPage = (el) => el === document.documentElement || el === document.body;
+
+  // The element a click was meant for: a real control, or (for apps that make divs clickable)
+  // the outermost element under the pointer that shows a hand cursor. Null for a click on
+  // plain page content, such as the background of a card.
+  function clickTarget(path) {
+    const control = path.find((node) => node.matches(CLICKABLE));
+    if (control) return control;
+    let el = path.slice(0, 8).find((node) => !isPage(node) && pointer(node));
+    if (!el) return null;
+    for (let up = 0; up < 6 && el.parentElement && !isPage(el.parentElement) && pointer(el.parentElement); up++) el = el.parentElement;
+    return el;
+  }
 
   function nameOf(el) {
     const aria = clean(el.getAttribute('aria-label'));
@@ -132,7 +157,7 @@
     }
     if (el.matches('input[type=button], input[type=submit], input[type=reset]')) return clean(el.value);
     if (!el.matches('input, textarea, select')) {
-      const t = textOf(el);
+      const t = shortTextOf(el);
       if (t) return t;
     }
     const img = el.localName === 'img' ? el : el.querySelector('img[alt]');
@@ -190,8 +215,13 @@
   document.addEventListener('click', (event) => {
     if (!event.isTrusted || fromQuickBug(event)) return;
     const path = event.composedPath().filter((node) => node instanceof Element);
-    const el = path.find((node) => node.matches(CLICKABLE)) || path[0];
-    if (!el || el === document.documentElement || el === document.body) return;
+    const el = clickTarget(path);
+    if (!el) {
+      // Plain content: worth a step only when it's a short bit of text, like a word or a number.
+      const text = path[0] && !isPage(path[0]) ? textOf(path[0], 300) : '';
+      if (text && text.length <= 50) step(`Clicked "${text}"`);
+      return;
+    }
     // Fields, dropdowns and checkboxes are recorded when their value changes.
     if (el.matches(`select, input, textarea, ${EDITABLE}`) && !el.matches('input[type=button], input[type=submit], input[type=reset], input[type=image]')) return;
     if (el.localName === 'label' && el.control?.matches('input, select, textarea')) return;

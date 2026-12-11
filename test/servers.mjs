@@ -138,6 +138,9 @@ const APP_HTML = `<!doctype html>
   <p><a href="/orders" id="orders">Orders</a></p>
   <img src="/missing.png" alt="logo" width="1" height="1">
   <div id="mover"></div>
+  <div id="promo" style="cursor: pointer"><h2>Free shipping</h2><p>Orders over 50 dollars ship free this week, no code needed.</p></div>
+  <p id="blurb">This paragraph is plain text that is long enough to be page content, not a control.</p>
+  <p>Items in cart: <span id="count">42</span></p>
 </div>
 <script>
   window.pageKeys = 0;

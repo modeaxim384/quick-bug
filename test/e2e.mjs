@@ -281,10 +281,22 @@ try {
     await until('capture screen closed', async () => (await titleInput.count()) === 0);
     await until('capture discarded', async () => (await countIn('captures')) === 0);
   });
+  await page.click('#promo p');          // a clickable box: named by its heading
+  await page.click('#blurb');            // long plain text: not a step
+  await page.click('.card', { position: { x: 400, y: 20 } }); // the card's background: not a step
+  await page.click('#count');            // short plain text: named by its text
   await capture();
   await titleInput.fill('Orders page shows no orders');
   await page.keyboard.press('Enter');
   await until('issue #2', () => github.state.issues.length >= 2);
+  await check('clicks are named briefly, clicks on page background are left out', async () => {
+    const body = github.state.issues[1].body;
+    fs.writeFileSync(path.join(outDir, 'issue-2.md'), body);
+    assert.ok(body.includes('Clicked "Free shipping"'), 'clickable box named by its heading');
+    assert.ok(body.includes('Clicked "42"'), 'short text named');
+    assert.ok(!body.includes('This paragraph'), 'long text recorded as a click');
+    assert.ok(!/Clicked "Orders\s?Display name/.test(body) && !body.includes('Orders over'), 'card background recorded as a click');
+  });
   await check('second bug is committed on top of the first', async () => {
     const head2 = github.state.refs.get('acme/shop:bug-reports');
     assert.notEqual(head2, branchHead1);
