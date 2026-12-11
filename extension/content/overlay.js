@@ -49,7 +49,7 @@
         sendResponse({ ok: true });
         return false;
       case 'qb:recording':
-        setRecording(Boolean(message.on), message.key);
+        setRecording(Boolean(message.on), message.key, message.error);
         sendResponse({ ok: true });
         return false;
       default:
@@ -293,6 +293,9 @@
       const clipText = opts.clip ? `${opts.clip.seconds} s video` : '';
       const label = (text) => h('span', { class: 'label', text });
       if (state === 'starting') return h('span', { class: 'chip video' }, h('span', { class: 'spinner' }), label('Starting replay…'));
+      if (state === 'waiting') { // Firefox: the recorder tab is asking you to share the window
+        return h('span', { class: 'chip video', title: 'Share the window in the Quick Bug tab to turn on instant replay' }, h('span', { class: 'spinner' }), label('Waiting for you to share the window…'));
+      }
       if (state === 'recording') {
         return h('span', {
           class: 'chip video on',
@@ -318,6 +321,7 @@
         result = { ok: false, error: error.message };
       }
       if (capture !== self) return;
+      if (result?.pending) return setVideo('waiting'); // Firefox: the Recording message follows
       setVideo(result?.ok ? 'recording' : 'failed', result?.error);
       input.focus({ preventScroll: true });
     }
@@ -509,8 +513,10 @@
     const self = {
       focus: () => input.focus({ preventScroll: true }),
       // Instant replay started or stopped some other way, like its shortcut
-      recording(on) {
-        if (videoState !== 'starting' && on !== (videoState === 'recording')) setVideo(on ? 'recording' : 'off');
+      recording(on, error) {
+        if (videoState === 'starting') return;
+        if (on && videoState !== 'recording') setVideo('recording');
+        else if (!on && (videoState === 'recording' || videoState === 'waiting')) setVideo(error ? 'failed' : 'off', error);
       },
       close() {
         window.removeEventListener('keydown', onKey, true);
@@ -550,10 +556,10 @@
 
   // ---- the Recording pill: in a corner of the page while instant replay records this tab
 
-  function setRecording(on, key) {
+  function setRecording(on, key, error) {
     recording = on;
     if (key !== undefined) replayKey = key || '';
-    capture?.recording(on);
+    capture?.recording(on, error);
     syncPill();
   }
 

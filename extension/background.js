@@ -9,8 +9,12 @@ const FOLDER = 'bug-reports';
 const RETRY_ALARM = 'quick-bug-retry';
 const KEEP_FILED = 100;
 const DEFAULT_TITLE = 'Quick Bug: capture a bug';
-// Instant replay needs Chrome's tab recording. Firefox has no such API, so there Quick Bug works without video.
-const CAN_REPLAY = Boolean(chrome.tabCapture?.getMediaStreamId && chrome.offscreen);
+// Instant replay. Chrome records a tab (tabCapture and an offscreen page). Firefox has neither, so
+// there a pinned recorder tab records a window the person shares (recorder.html).
+const REPLAY_MODE = chrome.tabCapture?.getMediaStreamId && chrome.offscreen
+  ? 'tab'
+  : typeof MediaRecorder === 'function' && globalThis.navigator?.mediaDevices ? 'window' : null;
+const CAN_REPLAY = Boolean(REPLAY_MODE);
 
 // ---------------------------------------------------------------- entry points
 
@@ -45,7 +49,13 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 });
 
 chrome.tabs.onRemoved.addListener(async (tabId) => {
-  if ((await replayTab()) === tabId) stopReplay();
+  if ((await replayTab()) === tabId) return stopReplay();
+  const { recorderTabId = null, recorderFor = null } = await chrome.storage.session.get(['recorderTabId', 'recorderFor']);
+  if (recorderTabId !== tabId) return;
+  // Firefox's recorder tab was closed: that stops instant replay, or cancels turning it on.
+  await chrome.storage.session.set({ recorderTabId: null });
+  await stopReplay();
+  if (recorderFor) chrome.tabs.sendMessage(recorderFor, { type: 'qb:recording', on: false }, { frameId: 0 }).catch(() => {});
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, change) => {
@@ -55,7 +65,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, change) => {
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (!message || message.target === 'offscreen' || message.target === 'options') return false;
+  if (!message || ['offscreen', 'recorder', 'options'].includes(message.target)) return false;
   const answer = (promise) => {
     promise.then(sendResponse, (error) => sendResponse({ ok: false, error: error.message }));
     return true;
@@ -87,6 +97,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return answer(deleteBug(message.id).then(() => ({ ok: true })));
     case 'replay:ended':
       return answer(replayEnded(message.tabId).then(() => ({ ok: true })));
+    case 'replay:window-started':
+      return answer(windowReplayStarted(message.tabId, sender.tab));
+    case 'replay:window-failed':
+      if (message.tabId) chrome.tabs.sendMessage(message.tabId, { type: 'qb:recording', on: false, error: message.error }, { frameId: 0 }).catch(() => {});
+      sendResponse({ ok: true });
+      return false;
+    case 'replay:user-stop':
+      return answer(stopReplay().then(() => ({ ok: true })));
     default:
       return false;
   }
@@ -346,15 +364,21 @@ async function replayTab() {
   return replayTabId;
 }
 
-async function hasOffscreen() {
-  if (!CAN_REPLAY) return false;
+// Is the recorder there: Chrome's offscreen page, or Firefox's recorder tab?
+async function recorderAlive() {
+  if (REPLAY_MODE === 'window') {
+    const { recorderTabId = null } = await chrome.storage.session.get('recorderTabId');
+    if (!recorderTabId) return false;
+    return chrome.tabs.get(recorderTabId).then(() => true, () => false);
+  }
+  if (REPLAY_MODE !== 'tab') return false;
   const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
   return contexts.length > 0;
 }
 
 let creatingOffscreen = null;
 async function ensureOffscreen() {
-  if (await hasOffscreen()) return;
+  if (await recorderAlive()) return;
   creatingOffscreen ??= chrome.offscreen
     .createDocument({
       url: 'offscreen.html',
@@ -379,6 +403,7 @@ async function toggleReplay(tab) {
     return;
   }
   const result = await startReplay(tab.id);
+  if (result.pending) return; // Firefox: the recorder tab asks you to share the window
   if (result.ok) await notice(tab.id, { state: 'rec', title: 'Instant replay is on', text: 'Bugs from this tab include the last 30 seconds as video.' });
   else await notice(tab.id, { state: 'error', title: "Instant replay didn't start", text: result.error });
 }
@@ -386,9 +411,10 @@ async function toggleReplay(tab) {
 // Also started from the capture screen's video chip: the capture gave Quick Bug access to this tab.
 async function startReplay(tabId) {
   if (!CAN_REPLAY) return { ok: false, error: "This browser can't record tabs for instant replay." };
+  if (REPLAY_MODE === 'window') return startWindowReplay(tabId);
   try {
     const current = await replayTab();
-    if (current === tabId && (await hasOffscreen())) return { ok: true }; // already recording this tab
+    if (current === tabId && (await recorderAlive())) return { ok: true }; // already recording this tab
     const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
     await ensureOffscreen();
     const result = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'replay:start', streamId, tabId });
@@ -414,10 +440,50 @@ async function stopReplay() {
     clearTabBadge(current);
     showRecording(current, false);
   }
-  if (await hasOffscreen()) {
+  if (REPLAY_MODE === 'window') {
+    const { recorderTabId = null } = await chrome.storage.session.get('recorderTabId');
+    await chrome.storage.session.set({ recorderTabId: null, recorderFor: null });
+    if (recorderTabId) {
+      await chrome.runtime.sendMessage({ target: 'recorder', type: 'replay:stop' }).catch(() => {});
+      await chrome.tabs.remove(recorderTabId).catch(() => {});
+    }
+    return;
+  }
+  if (await recorderAlive()) {
     await chrome.runtime.sendMessage({ target: 'offscreen', type: 'replay:stop' }).catch(() => {});
     await chrome.offscreen.closeDocument().catch(() => {});
   }
+}
+
+// Firefox: open the recorder tab next to the page. It asks you to share the window, then reports back.
+async function startWindowReplay(tabId) {
+  try {
+    const current = await replayTab();
+    if (current === tabId && (await recorderAlive())) return { ok: true }; // already recording this tab
+    if (current) await stopReplay();
+    const { recorderTabId = null } = await chrome.storage.session.get('recorderTabId');
+    if (recorderTabId) { // one still waiting for Start
+      await chrome.storage.session.set({ recorderTabId: null });
+      await chrome.tabs.remove(recorderTabId).catch(() => {});
+    }
+    const tab = await chrome.tabs.get(tabId);
+    const recorder = await chrome.tabs.create({ url: `recorder.html?tab=${tabId}`, windowId: tab.windowId, index: tab.index + 1, active: true });
+    await chrome.storage.session.set({ recorderTabId: recorder.id, recorderFor: tabId });
+    return { ok: true, pending: true };
+  } catch (error) {
+    console.error('Quick Bug: replay did not start', error);
+    return { ok: false, error: error.message };
+  }
+}
+
+async function windowReplayStarted(tabId, recorderTab) {
+  if (!tabId || !recorderTab?.id) return { ok: false, error: 'no tab' };
+  await chrome.storage.session.set({ replayTabId: tabId, recorderTabId: recorderTab.id, recorderFor: tabId });
+  await chrome.tabs.update(recorderTab.id, { pinned: true }).catch(() => {});
+  showRecBadge(tabId);
+  await chrome.tabs.update(tabId, { active: true }).catch(() => {}); // back to the page
+  await showRecording(tabId, true);
+  return { ok: true };
 }
 
 async function replayEnded(tabId) {
@@ -443,14 +509,15 @@ async function showRecording(tabId, on) {
 
 async function snapshotReplay(tabId, id) {
   if ((await replayTab()) !== tabId) return null;
-  if (!(await hasOffscreen())) {
+  if (!(await recorderAlive())) {
     await chrome.storage.session.set({ replayTabId: null });
     clearTabBadge(tabId);
     showRecording(tabId, false);
     return null;
   }
   try {
-    const result = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'replay:snapshot', tabId, key: `${id}:clip` });
+    const target = REPLAY_MODE === 'window' ? 'recorder' : 'offscreen';
+    const result = await chrome.runtime.sendMessage({ target, type: 'replay:snapshot', tabId, key: `${id}:clip` });
     return result?.clip || null;
   } catch {
     return null;

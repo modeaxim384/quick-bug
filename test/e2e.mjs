@@ -107,6 +107,12 @@ try {
     };
   }), storeName);
 
+  await check('the right-click menu has instant replay and Settings', async () => {
+    const has = (id) => sw.evaluate((menu) => new Promise((resolve) => chrome.contextMenus.update(menu, {}, () => resolve(!chrome.runtime.lastError))), id);
+    assert.equal(await has('replay'), true, 'Start or stop instant replay');
+    assert.equal(await has('settings'), true, 'Settings and recent bugs');
+  });
+
   const page = await context.newPage();
   const titleInput = page.locator('quick-bug-ui input.title');
   const toastText = () => page.locator('quick-bug-ui .toast').textContent({ timeout: 500 }).catch(() => '');

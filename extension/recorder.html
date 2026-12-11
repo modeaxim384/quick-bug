@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quick Bug instant replay</title>
+  <link rel="icon" href="icons/icon-32.png">
+  <link rel="stylesheet" href="options.css">
+  <style>
+    main { max-width: 560px; padding-top: 72px; }
+    .card { text-align: left; }
+    .lead { margin-top: 6px; color: var(--muted); }
+    ol.steps { margin: 18px 0 0; padding-left: 20px; color: var(--text); }
+    ol.steps li { margin-top: 6px; }
+    .actions { display: flex; align-items: center; gap: 12px; margin-top: 22px; }
+    .status { min-height: 1.5em; }
+    .live { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 4px rgba(239, 68, 68, .16); animation: pulse 1.6s ease-in-out infinite; }
+    @keyframes pulse { 50% { opacity: .45; } }
+    @media (prefers-reduced-motion: reduce) { .dot { animation: none; } }
+  </style>
+  <script type="module" src="recorder.js"></script>
+</head>
+<body>
+  <main>
+    <section class="card" id="ask">
+      <h1>Turn on instant replay</h1>
+      <p class="lead">Quick Bug keeps the last 30 seconds of your Firefox window, so the bugs you file come with a video. It stays on this computer until you file a bug.</p>
+      <ol class="steps">
+        <li>Click <b>Start</b>.</li>
+        <li>Firefox asks what to share. Choose the window called <b>Quick Bug instant replay</b> (this window), then <b>Allow</b>.</li>
+        <li>Quick Bug takes you back to your page. This tab stays pinned at the left while it records.</li>
+      </ol>
+      <div class="actions">
+        <button type="button" id="start">Start</button>
+        <span id="ask-status" class="status" role="status"></span>
+      </div>
+    </section>
+
+    <section class="card" id="on" hidden>
+      <p class="live"><span class="dot" aria-hidden="true"></span>Recording the last 30 seconds</p>
+      <p class="lead">Bugs you file from <b id="for-page">your page</b> include them as video. Leave this tab open; closing it stops instant replay.</p>
+      <div class="actions">
+        <button type="button" id="back" class="secondary">Back to the page</button>
+        <button type="button" id="stop" class="secondary danger">Stop</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

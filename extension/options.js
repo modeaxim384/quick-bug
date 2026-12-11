@@ -87,10 +87,14 @@ async function renderShortcuts() {
   show('#key-replay', 'toggle-replay');
 }
 
-// Instant replay needs Chrome's tab recording; Firefox has none, so its tile goes.
+// Instant replay records the tab in Chrome, and a window you share in Firefox (no tab recording there).
 if (!chrome.tabCapture) {
-  $('#replay-tile').remove();
-  $('.how').classList.add('single');
+  if (typeof MediaRecorder === 'function' && navigator.mediaDevices) {
+    $('#replay-tile span').textContent = 'Keeps the last 30 seconds of the window as video.';
+  } else {
+    $('#replay-tile').remove();
+    $('.how').classList.add('single');
+  }
 }
 
 $('#change-keys').addEventListener('click', () => {

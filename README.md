@@ -7,7 +7,7 @@ A browser extension for manual testing, for Chrome and Chrome-based browsers (Ed
 - your last steps on the page (clicks, typing, page changes)
 - console errors and warnings
 - failed network requests
-- the last 30 seconds of video, if instant replay is on (not in Firefox)
+- the last 30 seconds of video, if instant replay is on
 
 There's no server to run and nothing to install besides the extension. See [Install](#install) to get started.
 
@@ -49,9 +49,9 @@ Quick Bug's settings page opens on its own. Go on to [step 3](#3-connect-github)
 </details>
 
 <details open>
-<summary><b>Firefox</b> (version 140 or later, without instant replay)</summary>
+<summary><b>Firefox</b> (version 140 or later)</summary>
 
-Firefox can't load the repo folder as it is: it needs its own build. Firefox gives extensions no way to record a tab, so the Firefox version has everything except instant replay.
+Firefox can't load the repo folder as it is: it needs its own build. It does everything the Chrome version does; only [instant replay](#in-firefox) starts a little differently.
 
 1. **Build it.** You need [Node.js](https://nodejs.org) 18 or later. In a terminal, go to the `quick-bug-main` folder and run:
 
@@ -120,7 +120,7 @@ A message in the corner says *Filed #42 in owner/repo*, with buttons to open the
 
 ## Instant replay
 
-Instant replay works in Chrome and the other Chromium browsers, not in Firefox. Press **⌥⇧R** (**Alt+Shift+R** on Windows and Linux), or right-click the icon → *Start or stop instant replay on this tab*, on a tab to start recording it. You can also click **Turn on** next to *No video* in the capture screen: your next bug on that tab gets video. Quick Bug keeps only the last 30 seconds, in memory, so you can leave it running while you test. When you file a bug, those 30 seconds are attached as a video.
+Press **⌥⇧R** (**Alt+Shift+R** on Windows and Linux), or right-click the icon → *Start or stop instant replay on this tab*, on a tab to start recording it. You can also click **Turn on** next to *No video* in the capture screen: your next bug on that tab gets video. Quick Bug keeps only the last 30 seconds, in memory, so you can leave it running while you test. When you file a bug, those 30 seconds are attached as a video.
 
 While it records, a small **Recording** pill sits in the bottom-left corner of the page, and the icon shows a red **REC**. To stop, do any of these:
 
@@ -132,7 +132,21 @@ The pill is left out of your screenshots, but it does show in the replay video.
 
 Replay records one tab at a time, video only (no sound), and turns off when you close the tab or quit the browser.
 
-To change the shortcuts, go to `chrome://extensions/shortcuts`.
+To change the shortcuts, go to `chrome://extensions/shortcuts`, or click **Change shortcuts** on the settings page.
+
+### In Firefox
+
+Firefox doesn't let extensions record a tab, so there Quick Bug records your Firefox window instead:
+
+1. Turn it on the same ways: **Alt+Shift+R**, the right-click menu, or **Turn on** in the capture screen. Quick Bug opens a tab with a **Start** button.
+2. Click **Start**. Firefox asks what to share: choose the window called *Quick Bug instant replay* (the one you're in), then **Allow**.
+3. Quick Bug takes you back to your page and pins its tab at the left. The Recording pill, the **REC** icon and **Stop** work as in Chrome.
+
+Good to know:
+
+- It records the whole window, so the video shows whichever tab you're looking at in it. Bugs from the page you turned it on for get the video.
+- Firefox shows its sharing icon in the address bar while it records. Stopping sharing there, or closing Quick Bug's pinned tab, stops instant replay.
+- Firefox asks you to share again each time you turn it on.
 
 ## Where things go
 
@@ -147,7 +161,7 @@ If GitHub can't be reached (you're offline, or GitHub is having trouble), the bu
 
 - Steps, console errors and requests stay in the tab's memory and are only sent when you file a bug. They go to GitHub and nowhere else.
 - What you type into password fields, card fields and fields that look sensitive (token, secret, PIN, one-time code…) is never recorded. The step just says *Typed into "Password" (value hidden)*.
-- The screenshot and replay show whatever is on screen in that tab, so close anything private first. Replay records only the tab you turned it on for.
+- The screenshot and replay show whatever is on screen in that tab, so close anything private first. Replay records only the tab you turned it on for (in Firefox, the window you shared).
 - The GitHub token is stored in this browser profile only.
 
 ## Limits
@@ -187,9 +201,11 @@ extension/
   content/overlay.js     the capture screen and the corner messages
   lib/github.js        GitHub API: commit files to the bug-reports branch, open the issue
   lib/report.js        writes the issue text and report.md
-  lib/replay.js        keeps the last 30 seconds of video
+  lib/replay.js        keeps the last 30 seconds of video (Chrome)
+  lib/window-replay.js keeps the last 30 seconds of a shared window (Firefox)
   lib/webm.js          writes the video file
-  offscreen.*          runs the replay recorder
+  offscreen.*          runs the replay recorder (Chrome)
+  recorder.*           the replay recorder tab (Firefox)
   options.*            the settings page
 scripts/build-firefox.mjs  makes the Firefox version in dist/
 test/                  automated tests (Chrome and Firefox), fake GitHub and test page

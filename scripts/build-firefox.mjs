@@ -1,7 +1,8 @@
 // Builds the Firefox version of Quick Bug from ./extension into ./dist.
 //   dist/firefox/                       load this folder in about:debugging
 //   dist/quick-bug-firefox-<version>.zip upload this to addons.mozilla.org to have it signed
-// Same code as Chrome. Firefox has no tab recording, so instant replay is left out.
+// Same code as Chrome. Firefox has no tab recording, so its instant replay records a window you
+// share (recorder.html) instead of Chrome's offscreen tab recorder.
 import { cpSync, rmSync, readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { deflateRawSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
@@ -12,8 +13,8 @@ const source = join(root, 'extension');
 const dist = join(root, 'dist');
 const out = join(dist, 'firefox');
 
-// Instant replay's recorder: Chrome only.
-const CHROME_ONLY_FILES = ['offscreen.html', 'offscreen.js', 'lib/replay.js', 'lib/webm.js'];
+// Chrome's tab recorder. Firefox keeps lib/webm.js: its recorder writes the clip with it too.
+const CHROME_ONLY_FILES = ['offscreen.html', 'offscreen.js', 'lib/replay.js'];
 const CHROME_ONLY_PERMISSIONS = ['offscreen', 'tabCapture'];
 
 rmSync(out, { recursive: true, force: true });
@@ -23,10 +24,8 @@ for (const file of CHROME_ONLY_FILES) rmSync(join(out, file));
 
 const manifest = JSON.parse(readFileSync(join(source, 'manifest.json'), 'utf8'));
 delete manifest.minimum_chrome_version;
-manifest.description = manifest.description.replace(', your steps and a replay.', ' and your steps.');
 manifest.background = { scripts: ['background.js'], type: 'module' }; // Firefox runs it as an event page
 manifest.permissions = manifest.permissions.filter((p) => !CHROME_ONLY_PERMISSIONS.includes(p));
-delete manifest.commands['toggle-replay'];
 delete manifest.options_page;
 manifest.options_ui = { page: 'options.html', open_in_tab: true };
 manifest.browser_specific_settings = {

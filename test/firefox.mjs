@@ -77,6 +77,9 @@ const context = await firefox.launchPersistentContext(profile, {
     'devtools.chrome.enabled': true,
     'devtools.debugger.prompt-connection': false,
     'devtools.console.stdout.chrome': true,
+    // A fake camera stands in for the shared window: no one can click through the share prompt here.
+    'media.navigator.streams.fake': true,
+    'media.navigator.permission.disabled': true,
   },
 });
 
@@ -88,34 +91,40 @@ try {
   const bg = await rdp.background(ADDON_ID);
   await until('the background page', () => bg('return typeof globalThis.quickBug === "object";'));
 
-  await check('only the capture shortcut, and no tab recording', async () => {
+  await check('both shortcuts, and no tab recording', async () => {
     const facts = await bg(`return {
       commands: (await chrome.commands.getAll()).map((c) => c.name),
       tabCapture: typeof chrome.tabCapture,
       sites: await chrome.permissions.contains({ origins: ['<all_urls>'] }),
     };`);
-    assert.deepEqual(facts.commands, ['capture-bug']);
+    assert.deepEqual(facts.commands, ['capture-bug', 'toggle-replay']);
     assert.equal(facts.tabCapture, 'undefined');
     assert.equal(facts.sites, true, 'access to websites');
   });
 
-  await check('the settings page opens with no replay tile and no errors', async () => {
+  await check('the settings page opens, with instant replay for the window, and no errors', async () => {
     const view = await until('the settings page', () => bg(`
       const page = chrome.extension.getViews({ type: 'tab' }).find((w) => w.location.pathname === '/options.html');
       if (!page) { await chrome.runtime.openOptionsPage(); return null; }
       const $ = (s) => page.document.querySelector(s);
       if ($('#connection').textContent === 'Checking GitHub…') return null;
       return {
-        replayTile: Boolean($('#replay-tile')),
+        replayTile: $('#replay-tile')?.textContent,
         single: $('.how').classList.contains('single'),
         captureKey: $('#key-capture').textContent,
         accessHidden: $('#site-access').hidden,
       };`));
-    assert.equal(view.replayTile, false);
-    assert.equal(view.single, true);
+    assert.equal(view.replayTile?.replace(/\s+/g, ' ').trim(), 'Alt+Shift+R Instant replay Keeps the last 30 seconds of the window as video.');
+    assert.equal(view.single, false);
     assert.equal(view.captureKey, 'Alt+Shift+B');
     assert.equal(view.accessHidden, true, 'the "Let Quick Bug see your sites" card shows though access is on');
     assert.deepEqual(extensionErrors, []);
+  });
+
+  await check('the right-click menu has instant replay and Settings', async () => {
+    const has = (id) => bg('return chrome.contextMenus.update(arg, {}).then(() => true, () => false);', id);
+    assert.equal(await has('settings'), true, 'Settings and recent bugs');
+    assert.equal(await has('replay'), true, 'instant replay');
   });
 
   await bg(`await chrome.storage.local.set({ token: 'test-token', apiBase: arg, webBase: arg + '/web', siteRepos: {}, labels: ['bug'] });`, github.url);
@@ -135,6 +144,41 @@ try {
       const reason = await bg('return chrome.action.getTitle({ tabId: arg });', tabId);
       throw new Error(`The capture screen didn't open. Toolbar tooltip: ${reason}\n${error.message}`);
     }
+  }
+
+  async function inspectVideo(bytes) {
+    const probe = await context.newPage();
+    await probe.goto(`${app.url}/blank`);
+    const result = await probe.evaluate(async (b64) => {
+      const binary = atob(b64);
+      const array = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) array[i] = binary.charCodeAt(i);
+      const video = document.createElement('video');
+      video.muted = true;
+      video.src = URL.createObjectURL(new Blob([array], { type: 'video/webm' }));
+      document.body.append(video);
+      await new Promise((resolve, reject) => {
+        video.onloadedmetadata = resolve;
+        video.onerror = () => reject(new Error(`video error ${video.error?.code}: ${video.error?.message}`));
+      });
+      const duration = video.duration;
+      video.currentTime = duration / 2;
+      const seeked = await Promise.race([
+        new Promise((resolve) => { video.onseeked = () => resolve(true); }),
+        new Promise((resolve) => setTimeout(() => resolve(false), 5000)),
+      ]);
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(video, 0, 0);
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let lit = 0;
+      for (let i = 0; i < data.length; i += 4 * 101) if (data[i] + data[i + 1] + data[i + 2] > 60) lit++;
+      return { duration, seeked, width: video.videoWidth, height: video.videoHeight, lit };
+    }, bytes.toString('base64'));
+    await probe.close();
+    return result;
   }
 
   async function redAt(png, x, y) {
@@ -177,13 +221,13 @@ try {
   await page.mouse.down();
   await page.mouse.move(300, 260, { steps: 8 });
   await page.mouse.up();
-  await check('lists steps, errors and failed requests, and no video', async () => {
+  await check('lists steps, errors and failed requests, and offers video', async () => {
     const chip = (list) => page.locator(`quick-bug-ui .chip[data-list=${list}]`);
     assert.match(await page.locator('quick-bug-ui .chips').textContent(), /1 area marked/);
     assert.match(await chip('steps').textContent(), /^\d+ steps$/);
     assert.match(await chip('console').textContent(), /^\d+ errors?$/);
     assert.match(await chip('network').textContent(), /^\d+ failed requests?$/);
-    assert.equal(await page.locator('quick-bug-ui .chip.video').count(), 0, 'a video item');
+    assert.match(await page.locator('quick-bug-ui .chip.video').textContent(), /^No video\s*Turn on$/);
   });
   await check('the Settings button in the capture screen opens the settings page', async () => {
     // Firefox put the settings page opened earlier in a window of its own: close it first.
@@ -192,6 +236,7 @@ try {
     await until('no settings page', async () => (await settingsTabs()).length === 0, 5000);
     await page.locator('quick-bug-ui .icon-btn.settings').click();
     await until('the settings page', async () => (await settingsTabs()).length === 1, 5000);
+    fs.writeFileSync(path.join(outDir, 'settings.png'), await rdp.screenshot(/\/options\.html$/));
     await page.bringToFront();
     assert.ok(await titleInput.isVisible(), 'the capture screen closed');
   });
@@ -232,8 +277,8 @@ try {
     assert.match(issue.body, /\[error\] Uncaught TypeError: can.t access property "id", user is undefined/);
     assert.match(issue.body, /PUT\s+\/api\/save\s+→\s+500 Internal Server Error/);
   });
-  await check('no replay line, since Firefox has no instant replay', async () => {
-    assert.ok(!issue.body.includes('instant replay'), issue.body);
+  await check('says there is no replay', async () => {
+    assert.ok(issue.body.includes('_No replay: instant replay was off for this tab._'));
   });
 
   const head = github.state.refs.get('acme/shop:bug-reports');
@@ -272,6 +317,89 @@ try {
   await bg('await quickBug.retryQueued(); return true;');
   await check('the retry files it', async () => {
     await until('issue #2', async () => github.state.issues.some((i) => i.title === 'Orders page is empty'));
+  });
+
+  // ------------------------------------------------------------ instant replay
+  console.log('Instant replay in Firefox');
+  const recorderTabs = () => bg(`return (await chrome.tabs.query({})).filter((t) => t.url?.includes('/recorder.html')).map((t) => ({ id: t.id, pinned: t.pinned, active: t.active }));`);
+  const badge = () => bg('return chrome.action.getBadgeText({ tabId: arg });', tabId);
+  const videoChip = page.locator('quick-bug-ui .chip.video');
+  const pill = page.locator('quick-bug-ui .pill');
+  // The recorder tab's Start opens Firefox's share prompt, which no one can click through in a test,
+  // so start it the same way with Firefox's fake camera (or a refusal) instead.
+  const startRecorder = async (refuse) => (await rdp.page(/\/recorder\.html/))(refuse
+    ? `return quickBugRecorder.start(() => Promise.reject(new DOMException('refused', 'NotAllowedError')));`
+    : `return quickBugRecorder.start(() => navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 400 } }));`);
+
+  await capture();
+  await videoChip.click();
+  await check('Turn on opens the recorder tab, and the capture screen waits for the share', async () => {
+    await until('the recorder tab in front', async () => (await recorderTabs()).some((t) => t.active));
+    await until('the waiting message', async () => /Waiting for you to share the window/.test(await videoChip.textContent()));
+    fs.writeFileSync(path.join(outDir, 'recorder.png'), await rdp.screenshot(/\/recorder\.html/));
+  });
+  await check('if Firefox does not share, the capture screen says so', async () => {
+    assert.equal(await startRecorder(true), false);
+    await until('the failed message', async () => /Replay didn't start\s*Try again/.test(await videoChip.textContent()));
+  });
+  await page.bringToFront();
+  await videoChip.click(); // Try again
+  await until('a new recorder tab', async () => (await recorderTabs()).some((t) => t.active));
+  await check('sharing turns it on: back to the page, recorder pinned, REC badge', async () => {
+    assert.equal(await startRecorder(false), true);
+    await until('the page in front again', () => bg('return (await chrome.tabs.get(arg)).active;', tabId));
+    const tabs = await recorderTabs();
+    assert.equal(tabs.length, 1, 'one recorder tab');
+    assert.equal(tabs[0].pinned, true, 'pinned');
+    assert.equal(await badge(), 'REC');
+    fs.writeFileSync(path.join(outDir, 'recorder-on.png'), await rdp.screenshot(/\/recorder\.html/));
+    await until('the capture screen shows it recording', async () => /Recording for your next bug/.test(await videoChip.textContent()));
+    await page.screenshot({ path: path.join(outDir, 'capture-recording.png') });
+  });
+  await page.bringToFront();
+  await page.keyboard.press('Escape');
+  await check('a Recording pill with Stop sits on the page', async () => {
+    await pill.waitFor({ timeout: 5000 });
+    assert.match(await pill.textContent(), /Recording\s*Stop/);
+  });
+  await page.waitForTimeout(4500);
+  await capture();
+  await check('the next bug has the last seconds as video', async () => {
+    assert.match(await videoChip.textContent(), /\d+ s video\s*Stop/);
+  });
+  await page.keyboard.type('Video bug in Firefox');
+  await page.keyboard.press('Enter');
+  await check('the issue links the replay, and the video plays and seeks in Firefox', async () => {
+    const issue = await until('the issue with video', async () => github.state.issues.find((i) => i.title === 'Video bug in Firefox'));
+    fs.writeFileSync(path.join(outDir, 'issue-video.md'), `# ${issue.title}\n\n${issue.body}\n`);
+    assert.match(issue.body, /▶ \*\*\[Watch the last \d+ seconds\]\(.+\/replay\.webm\?raw=true\)\*\*/);
+    const files = github.filesOf(github.state.refs.get('acme/shop:bug-reports'));
+    const webm = Object.entries(files).find(([p]) => /_video-bug-in-firefox\/replay\.webm$/.test(p))?.[1];
+    assert.ok(webm, 'replay.webm committed');
+    fs.writeFileSync(path.join(outDir, 'replay.webm'), webm);
+    const video = await inspectVideo(webm);
+    assert.ok(video.duration >= 2, `only ${video.duration} s`);
+    assert.equal(video.seeked, true, 'seeks');
+    assert.ok(video.lit > 0, 'a picture');
+  });
+  await check('Stop on the pill stops it and closes the recorder tab', async () => {
+    await until('the Filed message', async () => /Filed #\d+ in acme\/shop/.test(await toastText()));
+    await page.bringToFront();
+    await pill.locator('.stop').click();
+    await until('no recorder tab', async () => (await recorderTabs()).length === 0);
+    await until('no pill', async () => (await pill.count()) === 0);
+    assert.equal(await badge(), '');
+  });
+  await check('⌥⇧R starts it, and closing the recorder tab stops it', async () => {
+    await bg('await quickBug.toggleReplay(await chrome.tabs.get(arg)); return true;', tabId);
+    await until('the recorder tab', async () => (await recorderTabs()).length === 1);
+    assert.equal(await startRecorder(false), true);
+    await until('REC', async () => (await badge()) === 'REC');
+    await page.bringToFront();
+    await pill.waitFor({ timeout: 5000 });
+    await bg('await chrome.tabs.remove(arg); return true;', (await recorderTabs())[0].id);
+    await until('no REC', async () => (await badge()) === '');
+    await until('no pill', async () => (await pill.count()) === 0);
   });
 
   await check('no errors from Quick Bug itself', async () => {
