@@ -14,12 +14,11 @@ There's no server to run and nothing to install besides the extension.
 ## Set up (once)
 
 1. **Load the extension.** Open `chrome://extensions`, turn on **Developer mode** (top right), click **Load unpacked** and pick the `extension` folder in this repo. Pin the red bug icon to the toolbar so it's easy to find. The settings page opens on its own.
-2. **Connect GitHub.** On the settings page, follow the steps under *Connect GitHub*:
-   - Open [GitHub: new fine-grained token](https://github.com/settings/personal-access-tokens/new).
-   - **Resource owner:** you, or the organization that owns your app's repo. An organization may have to approve the token.
-   - **Repository access:** *Only select repositories*, then pick the repos you test.
-   - **Permissions:** *Contents: Read and write* and *Issues: Read and write*.
-   - Generate the token, paste it into Quick Bug and click **Save**. It should say *Connected as @you*.
+2. **Connect GitHub.** On the settings page, under *Connect GitHub*, click one of the two token links. Each opens GitHub with the name and permissions filled in:
+   - **Fine-grained token** (recommended): set **Resource owner** to you or the organization that owns your app's repo, choose *Only select repositories* and pick the repos you test. The link already asks for *Contents* and *Issues: Read and write*. An organization may have to approve the token.
+   - **Classic token**: for organizations that block fine-grained tokens. The link asks for the `repo` scope.
+
+   Generate the token, paste it into Quick Bug and click **Connect**. It should say *Connected as @you*.
 3. **Reload any tabs** that were open before you installed Quick Bug, so it can record steps and errors in them.
 
 The first time you file a bug on a new site (say `http://localhost:3000`), Quick Bug asks which repo it belongs to and remembers it. You can change this under *Sites and repos* in the settings.
@@ -31,14 +30,16 @@ The first time you file a bug on a new site (say `http://localhost:3000`), Quick
 | **⌥⇧B** or click the icon | Freeze the page and open the capture screen |
 | Drag on the page | Mark the problem (as many boxes as you like) |
 | Type, then **Enter** | File it. Nothing marked means the whole screen is sent |
-| **Backspace** with no text | Remove the last box |
+| **×** on a box, or **Backspace** with no text | Remove a box |
 | **Esc** | Cancel |
 
-A message in the corner says *Filed #42 in owner/repo* with a link to the issue. Your list of bugs to work through is the repo's **Issues** tab, filtered by the `bug` label.
+Under the text box, chips show what goes into the issue: the screenshot, how many steps, console errors and failed requests were recorded, and whether there's video. Click a chip to see its list before you file. Click the repo name to file somewhere else.
+
+A message in the corner says *Filed #42 in owner/repo*, with buttons to open the issue or copy its link. Your list of bugs to work through is the repo's **Issues** tab, filtered by the `bug` label.
 
 ## Instant replay
 
-Press **⌥⇧R** (or right-click the icon → *Instant replay on/off for this tab*) on a tab to start recording it. The icon shows a red **REC** on that tab. Quick Bug keeps only the last 30 seconds, in memory, so you can leave it running while you test. When you file a bug, those 30 seconds are attached as a video. Press **⌥⇧R** again to stop.
+Press **⌥⇧R** (or right-click the icon → *Instant replay on/off for this tab*) on a tab to start recording it. You can also click **Turn on** on the *No video* chip in the capture screen: your next bug on that tab gets video. The icon shows a red **REC** on that tab. Quick Bug keeps only the last 30 seconds, in memory, so you can leave it running while you test. When you file a bug, those 30 seconds are attached as a video. Press **⌥⇧R** again to stop.
 
 Replay records one tab at a time, video only (no sound), and turns off when you close the tab or quit Chrome.
 

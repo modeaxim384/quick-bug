@@ -42,10 +42,10 @@ function explain(response, data) {
   const status = response.status;
   const detail = data?.message || response.statusText || `HTTP ${status}`;
   const rateLimited = status === 403 && (response.headers.get('x-ratelimit-remaining') === '0' || /rate limit/i.test(detail));
-  if (status === 401) return new GitHubError('GitHub rejected the token. Paste a new one in Quick Bug settings.', { status });
+  if (status === 401) return new GitHubError('GitHub rejected the token. It may have expired or been revoked.', { status });
   if (status === 429 || status >= 500 || rateLimited) return new GitHubError(`GitHub is busy (${detail}).`, { status, retry: true });
   if (status === 404) return new GitHubError("Repo not found, or the token can't access it.", { status });
-  if (status === 403) return new GitHubError(`The token isn't allowed to do this (${detail}). It needs Contents and Issues: read and write.`, { status });
+  if (status === 403) return new GitHubError(`The token isn't allowed to do this (${detail}). It needs Contents and Issues: read and write, or the repo scope on a classic token.`, { status });
   if (status === 409 && /empty/i.test(detail)) return new GitHubError('The repo is empty. Push one commit to it first.', { status });
   if (status === 410) return new GitHubError('Issues are turned off for this repo.', { status });
   return new GitHubError(`${detail} (HTTP ${status}).`, { status });

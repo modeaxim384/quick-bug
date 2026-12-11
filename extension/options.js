@@ -17,9 +17,40 @@ function h(tag, attrs = {}, ...children) {
   return el;
 }
 
+const ICONS = {
+  check: 'M20 6 9 17l-5-5',
+  x: 'M18 6 6 18M6 6l12 12',
+  alert: 'M12 8v5M12 16.5v.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z',
+  arrow: 'M5 12h14M13 6l6 6-6 6',
+  external: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
+  retry: 'M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.2L3 16M3 21v-5h5',
+  trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
+};
+
+function icon(name, size = 16, className = '') {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  if (className) svg.setAttribute('class', className);
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', size);
+  svg.setAttribute('height', size);
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', ICONS[name]);
+  svg.append(path);
+  return svg;
+}
+
 function setStatus(el, text, tone = '') {
   el.textContent = text;
   el.className = `status ${tone}`.trim();
+}
+
+// The numbered setup steps turn into check marks once done.
+function setStep(id, done) {
+  const step = $(id);
+  step.dataset.number ||= step.textContent.trim();
+  step.classList.toggle('done', done);
+  step.replaceChildren(done ? icon('check') : h('span', { text: step.dataset.number }));
 }
 
 function ago(ts) {
@@ -30,6 +61,14 @@ function ago(ts) {
   return new Date(ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
+const hostOf = (origin) => {
+  try {
+    return new URL(origin).host;
+  } catch {
+    return origin || '';
+  }
+};
+
 const REPO = /^[\w.-]+\/[\w.-]+$/;
 const cleanRepo = (value) => value.trim().replace(/^https?:\/\/[^/]+\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '');
 
@@ -39,7 +78,8 @@ async function renderShortcuts() {
   const commands = await chrome.commands.getAll();
   const show = (id, name) => {
     const key = commands.find((c) => c.name === name)?.shortcut;
-    $(id).textContent = key || 'not set';
+    $(id).textContent = key || 'Not set';
+    $(id).classList.toggle('unset', !key);
   };
   show('#key-capture', 'capture-bug');
   show('#key-replay', 'toggle-replay');
@@ -47,45 +87,108 @@ async function renderShortcuts() {
 
 $('#change-keys').addEventListener('click', () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }));
 
-// ---------------------------------------------------------------- token
+// ---------------------------------------------------------------- GitHub
+
+let replacing = false;
+let checks = 0;
+
+function setConnection(tone, text) {
+  const pill = $('#connection');
+  pill.className = `pill ${tone}`.trim();
+  pill.textContent = text;
+  setStep('#step-github', tone === 'ok');
+}
+
+function showAvatar(user) {
+  const box = $('#avatar');
+  box.classList.toggle('bad', !user);
+  if (!user) return box.replaceChildren(icon('alert', 18));
+  const initial = h('span', { text: (user.login || '?')[0].toUpperCase() });
+  if (!/^https:\/\//.test(user.avatar_url || '')) return box.replaceChildren(initial);
+  const img = h('img', { src: `${user.avatar_url}${user.avatar_url.includes('?') ? '&' : '?'}s=80`, alt: '' });
+  img.addEventListener('error', () => box.replaceChildren(initial));
+  box.replaceChildren(img);
+}
 
 async function renderToken() {
   const { token } = await getSettings();
-  $('#token').placeholder = token ? 'Saved. Paste a new token to replace it.' : 'github_pat_…';
-  $('#token-remove').hidden = !token;
-  if (!token) setStatus($('#token-status'), 'Not connected yet.', 'warn');
+  $('#account').hidden = !token;
+  $('#connect').hidden = Boolean(token) && !replacing;
+  $('#token-cancel').hidden = !token;
+  $('#token-save').textContent = token ? 'Save new token' : 'Connect';
+  if (!token) {
+    setConnection('warn', 'GitHub not connected');
+    setStatus($('#connect-status'), '');
+  }
 }
 
 async function testToken() {
-  const status = $('#token-status');
   const settings = await getSettings();
-  if (!settings.token) return setStatus(status, 'Not connected yet.', 'warn');
-  setStatus(status, 'Checking…');
+  if (!settings.token) return;
+  const check = ++checks;
+  const status = $('#token-status');
+  setStatus(status, 'Checking the token…');
+  $('#token-note').textContent = '';
+  setConnection('', 'Checking GitHub…');
   try {
     const user = await createClient(settings)('GET', '/user');
-    setStatus(status, `Connected as @${user.login}.`, 'ok');
+    if (check !== checks) return;
+    setStatus(status, `Connected as @${user.login}`, 'ok');
+    $('#token-note').textContent = 'Saved in this browser only.';
+    showAvatar(user);
+    setConnection('ok', 'GitHub connected');
     loadRepoOptions();
   } catch (error) {
+    if (check !== checks) return;
     setStatus(status, error.message, 'bad');
+    $('#token-note').textContent = error.retry ? 'New bugs wait here and are filed once GitHub answers.' : 'Replace the token to file bugs again.';
+    showAvatar(null);
+    setConnection('bad', error.retry ? "Can't reach GitHub" : 'Token problem');
   }
 }
 
 $('#token-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const token = $('#token').value.trim();
-  if (!token) return $('#token').focus();
-  await saveSettings({ token });
+  if (!token) {
+    setStatus($('#connect-status'), 'Paste the token from GitHub first.', 'bad');
+    return $('#token').focus();
+  }
+  if (/\s/.test(token)) {
+    setStatus($('#connect-status'), "That doesn't look like a token: it has spaces in it.", 'bad');
+    return $('#token').focus();
+  }
+  replacing = false;
   $('#token').value = '';
-  await renderToken();
-  await testToken();
+  setStatus($('#connect-status'), '');
+  const unchanged = (await getSettings()).token === token;
+  await saveSettings({ token }); // a new token reaches the storage listener, which shows and tests it
+  if (unchanged) {
+    await renderToken();
+    testToken();
+  }
   chrome.runtime.sendMessage({ type: 'qb:retry-all' }).catch(() => {});
 });
 
 $('#token-test').addEventListener('click', testToken);
 
-$('#token-remove').addEventListener('click', async () => {
-  await saveSettings({ token: '' });
+$('#token-replace').addEventListener('click', async () => {
+  replacing = true;
   await renderToken();
+  $('#token').focus();
+});
+
+$('#token-cancel').addEventListener('click', async () => {
+  replacing = false;
+  $('#token').value = '';
+  setStatus($('#connect-status'), '');
+  await renderToken();
+});
+
+$('#token-remove').addEventListener('click', async () => {
+  if (!confirm('Disconnect GitHub? Quick Bug forgets the token. New bugs wait here until you connect again.')) return;
+  replacing = false;
+  await saveSettings({ token: '' });
 });
 
 async function loadRepoOptions() {
@@ -104,11 +207,12 @@ async function loadRepoOptions() {
 async function renderSites() {
   const { siteRepos } = await getSettings();
   const origins = Object.keys(siteRepos).sort();
+  setStep('#step-sites', origins.length > 0);
   if (!origins.length) {
-    $('#sites').replaceChildren(h('p', { class: 'empty', text: 'No sites yet. Capture a bug on any page and pick a repo, or add one below.' }));
+    $('#sites').replaceChildren(h('p', { class: 'empty', text: 'No sites yet. Capture a bug on any page and pick its repo, or add a site here.' }));
     return;
   }
-  const rows = origins.map((origin) => {
+  $('#sites').replaceChildren(...origins.map((origin) => {
     const repoInput = h('input', { value: siteRepos[origin], list: 'repo-options', spellcheck: 'false', 'aria-label': `Repo for ${origin}` });
     repoInput.addEventListener('change', async () => {
       const repo = cleanRepo(repoInput.value);
@@ -119,22 +223,19 @@ async function renderSites() {
       }
       const current = (await getSettings()).siteRepos;
       await saveSettings({ siteRepos: { ...current, [origin]: repo } });
-      setStatus($('#site-status'), `${origin} now files to ${repo}.`, 'ok');
+      setStatus($('#site-status'), `${hostOf(origin)} now files to ${repo}.`, 'ok');
     });
     const remove = h('button', {
-      type: 'button', class: 'secondary small', text: 'Remove',
+      type: 'button', class: 'secondary icon danger', title: 'Remove this site', 'aria-label': `Remove ${origin}`,
       onclick: async () => {
         const current = { ...(await getSettings()).siteRepos };
         delete current[origin];
         await saveSettings({ siteRepos: current });
-        renderSites();
+        setStatus($('#site-status'), `Removed ${hostOf(origin)}. Quick Bug asks for a repo next time you capture there.`);
       },
-    });
-    return h('tr', {}, h('td', { text: origin }), h('td', {}, repoInput), h('td', {}, remove));
-  });
-  $('#sites').replaceChildren(h('table', { class: 'sites' },
-    h('thead', {}, h('tr', {}, h('th', { text: 'Site' }), h('th', { text: 'Files to repo' }), h('th'))),
-    h('tbody', {}, rows)));
+    }, icon('x'));
+    return h('div', { class: 'site' }, h('span', { class: 'origin', title: origin }, h('span', { text: origin })), icon('arrow', 16, 'arrow'), repoInput, remove);
+  }));
 }
 
 $('#site-form').addEventListener('submit', async (event) => {
@@ -142,8 +243,9 @@ $('#site-form').addEventListener('submit', async (event) => {
   const status = $('#site-status');
   let origin;
   try {
-    origin = new URL($('#site-origin').value.trim()).origin;
-    if (!/^https?:/.test(origin)) throw new Error();
+    const value = $('#site-origin').value.trim();
+    origin = new URL(/^[a-z][\w+.-]*:\/\//i.test(value) ? value : `http://${value}`).origin;
+    if (!/^https?:/.test(origin) || !value) throw new Error();
   } catch {
     setStatus(status, 'Write the site as an address, like http://localhost:3000.', 'bad');
     return $('#site-origin').focus();
@@ -157,48 +259,57 @@ $('#site-form').addEventListener('submit', async (event) => {
   await saveSettings({ siteRepos: { ...current, [origin]: repo } });
   $('#site-origin').value = '';
   $('#site-repo').value = '';
-  setStatus(status, `${origin} files to ${repo}.`, 'ok');
+  setStatus(status, `${hostOf(origin)} files to ${repo}.`, 'ok');
 });
 
 // ---------------------------------------------------------------- recent bugs
 
-const STATUS_TEXT = { filed: 'Filed', filing: 'Filing…', queued: 'Waiting', failed: 'Not filed' };
+const STATUS_TEXT = { filing: 'Filing…', queued: 'Waiting', failed: 'Not filed' };
 
 async function renderBugs() {
   const bugs = (await store.getAll('bugs')).sort((a, b) => b.created - a.created);
+  const unfiled = bugs.filter((bug) => bug.status === 'queued' || bug.status === 'failed');
+  $('#retry-all').hidden = unfiled.length < 2;
+  $('#bug-count').textContent = bugs.length ? String(bugs.length) : '';
   if (!bugs.length) {
-    const key = $('#key-capture').textContent;
-    $('#bugs').replaceChildren(h('p', { class: 'empty', text: `No bugs yet. Press ${key} on any page to capture one.` }));
+    $('#bugs').replaceChildren(h('div', { class: 'empty-state' },
+      h('b', { text: 'No bugs yet' }),
+      h('span', {}, 'Press ', h('kbd', { text: $('#key-capture').textContent }), ' on any page to capture one.')));
     return;
   }
   $('#bugs').replaceChildren(...bugs.map((bug) => {
-    const chip = h('span', { class: `chip ${bug.status}`, text: bug.status === 'filed' ? `#${bug.issue.number}` : STATUS_TEXT[bug.status] || bug.status });
+    const filed = bug.status === 'filed';
+    const chip = filed
+      ? h('span', { class: 'chip filed', title: 'Filed' }, icon('check'), `#${bug.issue.number}`)
+      : h('span', { class: `chip ${bug.status}` }, bug.status === 'filing' ? h('span', { class: 'spinner' }) : null, STATUS_TEXT[bug.status] || bug.status);
     const actions = h('div', { class: 'actions' });
-    if (bug.status === 'filed') {
-      actions.append(h('a', { href: bug.issue.url, target: '_blank', rel: 'noopener', text: 'Open issue' }));
+    if (filed) {
+      actions.append(h('a', { class: 'button secondary small', href: bug.issue.url, target: '_blank', rel: 'noopener' }, 'Open issue', icon('external', 14)));
     } else {
       if (bug.status !== 'filing') {
         actions.append(h('button', {
-          type: 'button', class: 'secondary small', text: 'Retry',
+          type: 'button', class: 'secondary small',
           onclick: () => chrome.runtime.sendMessage({ type: 'qb:retry', id: bug.id }),
-        }));
+        }, icon('retry', 14), 'Retry'));
       }
       actions.append(h('button', {
-        type: 'button', class: 'secondary small', text: 'Delete',
+        type: 'button', class: 'secondary small icon danger', title: 'Delete', 'aria-label': `Delete "${bug.title}"`,
         onclick: () => {
           if (confirm(`Delete "${bug.title}"? It hasn't been filed, so it will be gone.`)) chrome.runtime.sendMessage({ type: 'qb:delete', id: bug.id });
         },
-      }));
+      }, icon('trash', 15)));
     }
     return h('div', { class: 'bug' },
       chip,
       h('div', { class: 'main' },
-        h('div', { class: 'title', text: bug.title }),
-        h('div', { class: 'meta', text: [bug.repo || 'no repo yet', bug.origin, ago(bug.created)].join(' · ') }),
-        bug.error && bug.status !== 'filed' ? h('div', { class: 'error', text: bug.error }) : null),
+        h('div', { class: 'title', title: bug.title, text: bug.title }),
+        h('div', { class: 'meta', text: [bug.repo || 'no repo yet', hostOf(bug.origin), ago(bug.created)].filter(Boolean).join(' · ') }),
+        bug.error && !filed ? h('div', { class: `error ${bug.status}`, text: bug.error }) : null),
       actions);
   }));
 }
+
+$('#retry-all').addEventListener('click', () => chrome.runtime.sendMessage({ type: 'qb:retry-all' }).catch(() => {}));
 
 // ---------------------------------------------------------------- advanced
 
@@ -226,10 +337,13 @@ $('#advanced-form').addEventListener('submit', async (event) => {
 chrome.runtime.onMessage.addListener((message) => {
   if (message?.target === 'options' && message.type === 'bugs-changed') renderBugs();
 });
-chrome.storage.onChanged.addListener((changes, area) => {
+chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area !== 'local') return;
   if (changes.siteRepos) renderSites();
-  if (changes.token) renderToken();
+  if (changes.token) {
+    await renderToken();
+    testToken();
+  }
 });
 
 await renderShortcuts();

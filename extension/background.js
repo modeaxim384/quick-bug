@@ -69,6 +69,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       chrome.runtime.openOptionsPage();
       sendResponse({ ok: true });
       return false;
+    case 'qb:replay-on':
+      return answer(sender.tab?.id ? startReplay(sender.tab.id) : Promise.resolve({ ok: false, error: 'no tab' }));
     case 'qb:retry':
       return answer(retryOne(message.id).then(() => ({ ok: true })));
     case 'qb:retry-all':
@@ -119,7 +121,9 @@ async function startCapture(tab) {
       repo: settings.siteRepos[origin] || '',
       lastRepo: settings.lastRepo,
       hasToken: Boolean(settings.token),
+      replayOn: (await replayTab()) === tab.id,
       shortcuts: await shortcutLabels(),
+      details: { steps: info.steps, console: info.console, network: info.network, missing: Boolean(info.missingRecorder) },
     }, { frameId: 0 });
   } catch (error) {
     console.error('Quick Bug: capture failed', error);
@@ -168,7 +172,7 @@ async function collectPageInfo(tab) {
 async function submitCapture(message, tabId) {
   const capture = await store.get('captures', message.captureId);
   if (!capture) {
-    toast(tabId, { state: 'error', text: 'That capture expired. Please capture it again.' });
+    toast(tabId, { state: 'error', title: 'That capture expired', text: 'Capture the bug again.' });
     return;
   }
   const shot = await store.get('blobs', `${capture.id}:shot`);
@@ -238,7 +242,7 @@ async function fileBug(bug, tabId) {
     notifySettingsPage();
 
     const settings = await getSettings();
-    if (!settings.token) throw Object.assign(new Error('No GitHub token yet. Add one in Quick Bug settings.'), { setup: true });
+    if (!settings.token) throw Object.assign(new Error("GitHub isn't connected yet."), { setup: true });
     if (!bug.repo) throw Object.assign(new Error('No repo chosen for this site.'), { setup: true });
     const call = createClient(settings);
     const folder = `${FOLDER}/${folderName(bug)}`;
@@ -267,19 +271,16 @@ async function fileBug(bug, tabId) {
     await store.delete('blobs', `${bug.id}:shot`);
     await store.delete('blobs', `${bug.id}:clip`);
     await pruneFiled();
-    toast(tabId, { state: 'ok', text: `Filed #${bug.issue.number} in ${bug.repo}`, url: bug.issue.url, linkText: 'Open' });
+    toast(tabId, { state: 'ok', title: `Filed #${bug.issue.number} in ${bug.repo}`, text: bug.title, url: bug.issue.url, linkText: 'Open issue' });
   } catch (error) {
     bug.attempts = (bug.attempts || 0) + 1;
     bug.status = error.retry ? 'queued' : 'failed'; // queued: retried on its own; failed: waits for you
     bug.error = error.message;
     await store.put('bugs', bug);
     if (error.retry) scheduleRetry(bug.attempts);
-    toast(tabId, {
-      state: 'warn',
-      text: error.retry ? `Saved. Will retry: ${error.message}` : `Saved but not filed: ${error.message}`,
-      action: 'settings',
-      linkText: 'Settings',
-    });
+    toast(tabId, error.retry
+      ? { state: 'warn', title: 'Saved. Will retry on its own', text: error.message, action: 'settings', linkText: 'See waiting bugs' }
+      : { state: 'error', title: 'Saved but not filed', text: error.message, action: 'settings', linkText: 'Fix in settings' });
   } finally {
     clearInterval(keepAwake);
     filing.delete(bug.id);
@@ -358,28 +359,36 @@ async function ensureOffscreen() {
 
 async function toggleReplay(tab) {
   if (!tab?.id) return;
-  const current = await replayTab();
-  if (current === tab.id) {
+  if ((await replayTab()) === tab.id) {
     await stopReplay();
-    await notice(tab.id, { state: 'ok', text: 'Instant replay is off for this tab.' });
+    await notice(tab.id, { state: 'ok', title: 'Instant replay is off', text: 'Bugs from this tab no longer include video.' });
     return;
   }
   if (!/^https?:/i.test(tab.url || '')) {
     flashBadge(tab.id, "Instant replay can't record this kind of page (only http and https pages).");
     return;
   }
+  const result = await startReplay(tab.id);
+  if (result.ok) await notice(tab.id, { state: 'rec', title: 'Instant replay is on', text: 'Bugs from this tab include the last 30 seconds as video.' });
+  else await notice(tab.id, { state: 'error', title: "Instant replay didn't start", text: result.error });
+}
+
+// Also started from the capture screen's video chip: the capture gave Quick Bug access to this tab.
+async function startReplay(tabId) {
   try {
-    const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id });
+    const current = await replayTab();
+    if (current === tabId && (await hasOffscreen())) return { ok: true }; // already recording this tab
+    const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
     await ensureOffscreen();
-    const result = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'replay:start', streamId, tabId: tab.id });
+    const result = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'replay:start', streamId, tabId });
     if (!result?.ok) throw new Error(result?.error || 'the recorder did not start');
-    if (current) clearTabBadge(current);
-    await chrome.storage.session.set({ replayTabId: tab.id });
-    showRecBadge(tab.id);
-    await notice(tab.id, { state: 'ok', text: 'Instant replay is on: bugs from this tab include the last 30 seconds.' });
+    if (current && current !== tabId) clearTabBadge(current);
+    await chrome.storage.session.set({ replayTabId: tabId });
+    showRecBadge(tabId);
+    return { ok: true };
   } catch (error) {
     console.error('Quick Bug: replay did not start', error);
-    await notice(tab.id, { state: 'error', text: `Instant replay didn't start: ${error.message}` });
+    return { ok: false, error: error.message };
   }
 }
 
@@ -459,7 +468,7 @@ async function notice(tabId, payload) {
     await injectUi(tabId);
     await chrome.tabs.sendMessage(tabId, { type: 'qb:toast', ...payload }, { frameId: 0 });
   } catch {
-    flashBadge(tabId, payload.text);
+    flashBadge(tabId, [payload.title, payload.text].filter(Boolean).join(': '));
   }
 }
 

@@ -11,57 +11,118 @@
   <main>
     <header class="top">
       <img src="icons/icon-48.png" alt="" width="44" height="44">
-      <div>
+      <div class="brand">
         <h1>Quick Bug</h1>
-        <p class="lead">Mark a bug, type one line, press Enter. It's filed as a GitHub issue with a screenshot, console errors, failed requests, your steps and a replay.</p>
+        <p>Mark the problem, type one line, press Enter. It becomes a GitHub issue.</p>
       </div>
+      <span id="connection" class="pill">Checking GitHub…</span>
     </header>
 
-    <section class="keys">
-      <p><kbd id="key-capture">⌥⇧B</kbd> or click the toolbar icon: capture a bug</p>
-      <p><kbd id="key-replay">⌥⇧R</kbd> or right-click the icon: instant replay on or off for a tab</p>
+    <section class="how" aria-label="Shortcuts">
+      <div class="tile">
+        <kbd id="key-capture" class="big">⌥⇧B</kbd>
+        <div>
+          <b>Capture a bug</b>
+          <span>Or click the toolbar icon. Drag over the problem, type what's wrong, press Enter.</span>
+        </div>
+      </div>
+      <div class="tile">
+        <kbd id="key-replay" class="big">⌥⇧R</kbd>
+        <div>
+          <b>Instant replay</b>
+          <span>Keeps the last 30 seconds of a tab as video, for bugs that are hard to catch.</span>
+        </div>
+      </div>
       <button type="button" class="link" id="change-keys">Change shortcuts</button>
     </section>
 
-    <section class="card">
-      <h2><span class="step">1</span> Connect GitHub</h2>
-      <p>Quick Bug files issues with a fine-grained token. The token stays in this browser.</p>
-      <ol class="how">
-        <li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub: new fine-grained token</a>.</li>
-        <li><b>Repository access:</b> Only select repositories, then pick the repos you test.</li>
-        <li><b>Permissions:</b> Contents: Read and write. Issues: Read and write.</li>
-        <li>Generate the token and paste it below.</li>
-      </ol>
-      <form id="token-form" class="row">
-        <input id="token" type="password" placeholder="github_pat_…" autocomplete="off" spellcheck="false" aria-label="GitHub token">
-        <button type="submit">Save</button>
-        <button type="button" id="token-test" class="secondary">Test</button>
-        <button type="button" id="token-remove" class="secondary">Remove</button>
-      </form>
-      <p id="token-status" class="status" role="status"></p>
+    <section class="card" aria-labelledby="github-title">
+      <div class="card-head">
+        <span class="step" id="step-github" aria-hidden="true"><span>1</span></span>
+        <div>
+          <h2 id="github-title">Connect GitHub</h2>
+          <p>Quick Bug files issues with your GitHub token. The token stays in this browser.</p>
+        </div>
+      </div>
+
+      <div class="card-body">
+        <div id="account" class="account" hidden>
+          <span id="avatar" class="avatar" aria-hidden="true"></span>
+          <div class="who">
+            <p id="token-status" class="status" role="status"></p>
+            <p id="token-note" class="note"></p>
+          </div>
+          <div class="buttons">
+            <button type="button" id="token-test" class="secondary small">Test</button>
+            <button type="button" id="token-replace" class="secondary small">Replace token</button>
+            <button type="button" id="token-remove" class="secondary small danger">Disconnect</button>
+          </div>
+        </div>
+
+        <div id="connect" class="connect">
+          <p class="label">Create a token on GitHub. The link fills in the name and permissions.</p>
+          <div class="choices">
+            <a class="choice" target="_blank" rel="noopener"
+               href="https://github.com/settings/personal-access-tokens/new?name=Quick%20Bug&amp;description=Files%20bug%20reports%20from%20the%20Quick%20Bug%20extension&amp;contents=write&amp;issues=write">
+              <b>Fine-grained token <span class="badge">Recommended</span></b>
+              <span>Pick the repos you test. Gets Contents and Issues: Read and write.</span>
+              <svg class="out" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
+            </a>
+            <a class="choice" target="_blank" rel="noopener"
+               href="https://github.com/settings/tokens/new?scopes=repo&amp;description=Quick%20Bug">
+              <b>Classic token</b>
+              <span>For organizations that block fine-grained tokens. Uses the repo scope.</span>
+              <svg class="out" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
+            </a>
+          </div>
+          <label class="label" for="token">Paste the token</label>
+          <form id="token-form" class="row">
+            <input id="token" type="password" placeholder="github_pat_… or ghp_…" autocomplete="off" spellcheck="false">
+            <button type="submit" id="token-save">Connect</button>
+            <button type="button" id="token-cancel" class="secondary" hidden>Cancel</button>
+          </form>
+          <p id="connect-status" class="status" role="status"></p>
+        </div>
+      </div>
     </section>
 
-    <section class="card">
-      <h2><span class="step">2</span> Sites and repos</h2>
-      <p>Each site files to one repo. The first time you capture on a new site, Quick Bug asks which repo.</p>
-      <div id="sites"></div>
-      <form id="site-form" class="row">
-        <input id="site-origin" placeholder="http://localhost:3000" spellcheck="false" aria-label="Site address">
-        <input id="site-repo" placeholder="owner/repo" list="repo-options" spellcheck="false" aria-label="GitHub repo">
-        <button type="submit" class="secondary">Add</button>
-      </form>
-      <datalist id="repo-options"></datalist>
-      <p id="site-status" class="status" role="status"></p>
+    <section class="card" aria-labelledby="sites-title">
+      <div class="card-head">
+        <span class="step" id="step-sites" aria-hidden="true"><span>2</span></span>
+        <div>
+          <h2 id="sites-title">Sites and repos</h2>
+          <p>Each site files to one repo. The first time you capture on a new site, Quick Bug asks which one.</p>
+        </div>
+      </div>
+      <div class="card-body">
+        <div id="sites" class="sites"></div>
+        <form id="site-form" class="site add">
+          <input id="site-origin" placeholder="http://localhost:3000" spellcheck="false" aria-label="Site address">
+          <svg class="arrow" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          <input id="site-repo" placeholder="owner/repo" list="repo-options" spellcheck="false" aria-label="GitHub repo">
+          <button type="submit" class="secondary">Add site</button>
+        </form>
+        <datalist id="repo-options"></datalist>
+        <p id="site-status" class="status" role="status"></p>
+      </div>
     </section>
 
-    <section class="card">
-      <h2>Recent bugs</h2>
-      <p>Your full list is each repo's Issues tab. A bug that couldn't be filed waits here and is retried.</p>
-      <div id="bugs"></div>
+    <section class="card" aria-labelledby="bugs-title">
+      <div class="card-head">
+        <div>
+          <h2 id="bugs-title">Recent bugs <span id="bug-count" class="count"></span></h2>
+          <p>Your full list is in each repo's Issues tab. A bug that couldn't be filed waits here and is retried.</p>
+        </div>
+        <button type="button" id="retry-all" class="secondary small" hidden>Retry all</button>
+      </div>
+      <div id="bugs" class="bugs"></div>
     </section>
 
-    <details class="card">
-      <summary>Advanced</summary>
+    <details class="card advanced">
+      <summary>
+        Advanced
+        <svg class="chev" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+      </summary>
       <form id="advanced-form" class="stack">
         <label>Labels for new issues, comma separated
           <input id="labels" placeholder="bug" spellcheck="false">

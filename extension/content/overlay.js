@@ -1,4 +1,4 @@
-// Quick Bug capture screen and toasts. Injected into a tab when you capture a bug.
+// Quick Bug capture screen and corner messages. Injected into a tab when you capture a bug.
 (() => {
   const alive = () => {
     try {
@@ -11,6 +11,7 @@
   globalThis.__quickBugOverlay = { alive };
 
   const TAG = 'quick-bug-ui';
+  const SVG = 'http://www.w3.org/2000/svg';
   let capture = null; // the open capture screen
   let toastUi = null;
   let toastTimer = 0;
@@ -18,7 +19,7 @@
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     switch (message?.type) {
       case 'qb:prepare': {
-        // Before a screenshot: say if the capture screen is already open, and get toasts out of the way.
+        // Before a screenshot: say if the capture screen is already open, and get messages out of the way.
         if (capture) {
           capture.focus();
           sendResponse({ open: true });
@@ -60,13 +61,45 @@
     return el;
   }
 
+  // Line icons on a 24 px grid
+  const ICONS = {
+    x: 'M18 6 6 18M6 6l12 12',
+    check: 'M20 6 9 17l-5-5',
+    alert: 'M12 8v5M12 16.5v.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z',
+    clock: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
+    repo: 'M5 19.5V5a2 2 0 0 1 2-2h12v14H7a2 2 0 0 0-2 2.5Zm0 0A2 2 0 0 0 7 21h12v-4',
+    image: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15 9h.01',
+    steps: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
+    console: 'm5 7 5 5-5 5M12 18h7',
+    network: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3.5 9h17M3.5 15h17M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9M12 3C9.5 5.5 8.5 8.5 8.5 12s1 6.5 3.5 9',
+    video: 'M15 10.5 21 7v10l-6-3.5M3 6h12v12H3z',
+    chevron: 'm7 10 5 5 5-5',
+    external: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
+    copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+    settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
+    pointer: 'M5 3l14 7-6.5 2L10 19z',
+  };
+
+  function icon(name, size = 16) {
+    const svg = document.createElementNS(SVG, 'svg');
+    const attrs = {
+      viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': 2,
+      'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', class: 'i',
+    };
+    for (const [key, value] of Object.entries(attrs)) svg.setAttribute(key, value);
+    const path = document.createElementNS(SVG, 'path');
+    path.setAttribute('d', ICONS[name]);
+    svg.append(path);
+    return svg;
+  }
+
   // A host element in the top layer (above the page's own dialogs), with its own styles.
   function mountHost(placement) {
     const host = document.createElement(TAG);
     host.setAttribute('popover', 'manual');
     host.style.cssText = `all: initial; display: block; position: fixed; margin: 0; padding: 0; border: 0;
       background: transparent; overflow: visible; max-width: none; max-height: none;
-      z-index: 2147483647; color-scheme: light dark; ${placement}`;
+      z-index: 2147483647; color-scheme: dark; ${placement}`;
     document.documentElement.append(host);
     try {
       host.showPopover();
@@ -98,6 +131,50 @@
     return el;
   }
 
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const times = (item) => (item.count > 1 ? `  ×${item.count}` : '');
+  const shortUrl = (url) => {
+    try {
+      const u = new URL(url);
+      return u.origin === location.origin ? u.pathname + u.search : u.href;
+    } catch {
+      return String(url);
+    }
+  };
+  const openSettings = () => chrome.runtime.sendMessage({ type: 'qb:open-settings' }).catch(() => {});
+
+  // What the recorder kept, shown as chips you can open
+  const LISTS = [
+    {
+      key: 'steps', icon: 'steps',
+      label: (items) => plural(items.length, 'step', 'steps'),
+      row: (s) => h('li', {}, h('span', { class: 'line', text: s.text + times(s) })),
+    },
+    {
+      key: 'console', icon: 'console', tone: 'bad',
+      label: (items) => {
+        const errors = items.filter((c) => c.level === 'error').length;
+        if (errors === items.length) return plural(errors, 'error', 'errors');
+        if (!errors) return plural(items.length, 'warning', 'warnings');
+        return `${items.length} errors and warnings`;
+      },
+      row: (c) => h('li', {},
+        h('span', { class: `tag ${c.level === 'error' ? 'error' : 'warn'}`, text: c.level === 'error' ? 'error' : 'warning' }),
+        h('span', { class: 'line', text: c.text + times(c) })),
+    },
+    {
+      key: 'network', icon: 'network', tone: 'bad',
+      label: (items) => plural(items.length, 'failed request', 'failed requests'),
+      row: (n) => h('li', {},
+        h('span', { class: 'method', text: n.method }),
+        h('span', { class: 'line', text: shortUrl(n.url) + (n.what ? ` (${n.what})` : '') }),
+        h('span', {
+          class: 'status',
+          text: (typeof n.status === 'number' ? `${n.status}${n.statusText ? ` ${n.statusText}` : ''}` : `failed${n.statusText ? `: ${n.statusText}` : ''}`) + times(n),
+        })),
+    },
+  ];
+
   async function openCapture(opts) {
     closeCapture();
     const W = innerWidth;
@@ -105,8 +182,10 @@
     const previousFocus = deepActiveElement();
     const host = mountHost('inset: 0; width: 100vw; height: 100vh;');
     const root = host.attachShadow({ mode: 'open' });
+    const details = { steps: [], console: [], network: [], ...(opts.details || {}) };
+    const keys = opts.shortcuts || {};
 
-    const canvas = h('canvas', { class: 'stage-canvas' });
+    const canvas = h('canvas', { class: 'shot' });
     const dpr = devicePixelRatio || 1;
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
@@ -114,55 +193,142 @@
     canvas.style.height = `${H}px`;
     const ctx = canvas.getContext('2d');
     ctx.scale(dpr, dpr);
+    const marks = h('div', { class: 'marks' });
 
+    // ---- the dock: what's wrong, where it goes, what's attached
     const input = h('input', {
       class: 'title', type: 'text', placeholder: "What's wrong?", maxlength: '200',
       autocomplete: 'off', spellcheck: 'true', 'aria-label': "What's wrong?",
     });
-    const send = h('button', { class: 'send', type: 'submit', text: 'File bug' });
-    const datalist = h('datalist', { id: 'qb-repos' });
-    const repoSlot = h('span', { class: 'repo' });
-    let repoInput = null;
+    const send = h('button', { class: 'send', type: 'submit' }, h('span', { text: 'File bug' }), h('kbd', { text: '⏎' }));
+    const closeButton = h('button', {
+      class: 'icon-btn', type: 'button', title: 'Cancel (Esc)', 'aria-label': 'Cancel', onclick: () => cancel(),
+    }, icon('x', 18));
 
+    const datalist = h('datalist', { id: 'qb-repos' });
+    const repoSlot = h('div', { class: 'repo' });
+    let repoInput = null;
     function askForRepo(value) {
       repoInput = h('input', {
         class: 'repo-input', type: 'text', placeholder: 'owner/repo', value: value || '',
         list: 'qb-repos', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'GitHub repo to file to',
       });
-      repoSlot.replaceChildren('Files to ', repoInput);
+      repoSlot.replaceChildren(h('span', { class: 'label', text: 'File to' }), repoInput);
       chrome.runtime.sendMessage({ type: 'qb:list-repos' })
-        .then((names) => datalist.replaceChildren(...(names || []).map((name) => h('option', { value: name }))))
+        .then((names) => datalist.replaceChildren(...(Array.isArray(names) ? names : []).map((name) => h('option', { value: name }))))
         .catch(() => {});
     }
     if (opts.repo) {
-      const change = h('button', {
-        type: 'button', class: 'link', text: 'change',
+      repoSlot.append(h('button', {
+        type: 'button', class: 'repo-name', title: 'Change the repo for this site',
         onclick: () => {
           askForRepo(opts.repo);
           repoInput.focus();
           repoInput.select();
         },
-      });
-      repoSlot.replaceChildren('Files to ', h('b', { text: opts.repo }), ' ', change);
+      }, icon('repo', 14), h('b', { text: opts.repo }), icon('chevron', 14)));
     } else {
       askForRepo(opts.lastRepo);
     }
 
-    const replayNote = opts.clip
-      ? h('span', { class: 'good', text: `● Last ${opts.clip.seconds} s of video attached` })
-      : h('span', { text: `Replay off${opts.shortcuts?.replay ? ` (${opts.shortcuts.replay} turns it on)` : ''}` });
-    const boxNote = h('span');
-    const tokenNote = opts.hasToken
-      ? null
-      : h('div', { class: 'warn', text: "No GitHub token yet: the bug is saved and filed as soon as you add one in Quick Bug's settings." });
-    const form = h('form', { class: 'bar' },
-      h('div', { class: 'row' }, input, send),
-      h('div', { class: 'meta' }, repoSlot, replayNote, boxNote),
-      tokenNote,
-      datalist);
-    const hint = h('div', { class: 'hint', text: "Drag over the problem to mark it · type what's wrong · Enter to file · Esc to cancel" });
-    root.append(h('style', { text: CAPTURE_CSS }), h('div', { class: 'stage' }, canvas, hint, form));
+    const shotLabel = h('span');
+    const shotChip = h('span', { class: 'chip', title: 'A screenshot of the page, with your marks' }, icon('image', 14), shotLabel);
 
+    const panel = h('div', { class: 'panel', hidden: true });
+    const chipFor = new Map();
+    let openList = '';
+    function closePanel() {
+      openList = '';
+      panel.hidden = true;
+      for (const chip of chipFor.values()) chip.setAttribute('aria-expanded', 'false');
+    }
+    function togglePanel(list) {
+      if (openList === list.key) return closePanel();
+      openList = list.key;
+      for (const [key, chip] of chipFor) chip.setAttribute('aria-expanded', String(key === list.key));
+      panel.replaceChildren(
+        h('div', { class: 'panel-head' },
+          icon(list.icon, 15),
+          h('b', { text: list.label(details[list.key]) }),
+          h('span', { class: 'panel-note', text: 'included in the issue' }),
+          h('button', { type: 'button', class: 'icon-btn small', 'aria-label': 'Close', onclick: closePanel }, icon('x', 15))),
+        h('ol', { class: `lines ${list.key}` }, details[list.key].map(list.row)));
+      panel.hidden = false;
+    }
+    const listChips = LISTS.filter((list) => details[list.key]?.length).map((list) => {
+      const chip = h('button', {
+        type: 'button', class: `chip ${list.tone || ''}`.trim(), 'data-list': list.key, 'aria-expanded': 'false',
+        title: 'See what goes into the issue',
+        onclick: (event) => {
+          togglePanel(list);
+          if (event.detail) input.focus({ preventScroll: true }); // after a mouse click, keep typing
+        },
+      }, icon(list.icon, 14), h('span', { text: list.label(details[list.key]) }));
+      chipFor.set(list.key, chip);
+      return chip;
+    });
+
+    const video = opts.clip
+      ? h('span', { class: 'chip video on', title: 'The last seconds of this tab, as video' },
+        h('span', { class: 'rec' }), h('span', { text: `${opts.clip.seconds} s video` }))
+      : opts.replayOn
+        ? h('span', { class: 'chip video on', title: 'Instant replay just started on this tab' },
+          h('span', { class: 'rec' }), h('span', { text: 'Recording: your next bug gets video' }))
+        : h('button', {
+        type: 'button', class: 'chip video off',
+        title: `Instant replay keeps the last 30 seconds of this tab as video${keys.replay ? ` (${keys.replay})` : ''}`,
+        onclick: turnOnReplay,
+      }, icon('video', 14), h('span', { text: 'No video' }), h('span', { class: 'action', text: 'Turn on' }));
+
+    async function turnOnReplay(event) {
+      const chip = event.currentTarget;
+      chip.disabled = true;
+      chip.replaceChildren(h('span', { class: 'spinner' }), h('span', { text: 'Starting replay…' }));
+      let result;
+      try {
+        result = await chrome.runtime.sendMessage({ type: 'qb:replay-on' });
+      } catch (error) {
+        result = { ok: false, error: error.message };
+      }
+      if (result?.ok) {
+        chip.className = 'chip video on';
+        chip.title = 'Instant replay is on for this tab';
+        chip.tabIndex = -1;
+        chip.replaceChildren(h('span', { class: 'rec' }), h('span', { text: 'Recording: your next bug gets video' }));
+      } else {
+        chip.disabled = false;
+        chip.title = result?.error || '';
+        chip.replaceChildren(icon('video', 14), h('span', { text: "Replay didn't start" }), h('span', { class: 'action', text: 'Try again' }));
+      }
+      input.focus({ preventScroll: true });
+    }
+
+    const notices = [];
+    if (!opts.hasToken) {
+      notices.push(h('div', { class: 'notice' },
+        icon('alert', 15),
+        h('span', { text: "GitHub isn't connected yet. The bug is saved and filed once you connect." }),
+        h('button', { type: 'button', class: 'link', text: 'Connect', onclick: openSettings })));
+    }
+    if (details.missing) {
+      notices.push(h('div', { class: 'notice' },
+        icon('alert', 15),
+        h('span', { text: "Steps and errors weren't recorded: this page was open before Quick Bug started. Reload it before you reproduce the bug." })));
+    }
+
+    const form = h('form', { class: 'dock', 'aria-label': 'Quick Bug' },
+      panel,
+      h('div', { class: 'row' }, input, send, closeButton),
+      h('div', { class: 'chips' }, repoSlot, h('span', { class: 'divider' }), shotChip, listChips, video),
+      notices,
+      datalist);
+    const hintText = h('span');
+    const hint = h('div', { class: 'hint' },
+      icon('pointer', 14), hintText,
+      h('span', { class: 'keys' }, h('span', { class: 'sep' }), h('kbd', { text: '⏎' }), h('span', { class: 'dim', text: 'file' }), h('kbd', { text: 'esc' }), h('span', { class: 'dim', text: 'cancel' })));
+    root.append(h('style', { text: CAPTURE_CSS }), h('div', { class: 'stage' }, canvas, marks, hint, form));
+
+    // ---- marking
     let shot = null;
     const boxes = [];
     let drag = null;
@@ -179,18 +345,42 @@
       const all = (drag ? [...boxes, drag] : boxes).map(norm);
       ctx.beginPath();
       ctx.rect(0, 0, W, H);
-      for (const r of all) ctx.rect(r.x, r.y, r.w, r.h);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+      for (const r of all) ctx.roundRect(r.x, r.y, r.w, r.h, 6);
+      ctx.fillStyle = all.length ? 'rgba(9, 9, 11, 0.58)' : 'rgba(9, 9, 11, 0.32)';
       ctx.fill('evenodd');
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = '#ef4444';
-      for (const r of all) ctx.strokeRect(r.x - 1.5, r.y - 1.5, r.w + 3, r.h + 3);
+      ctx.save();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#ff5a5f';
+      ctx.shadowColor = 'rgba(229, 72, 77, 0.65)';
+      ctx.shadowBlur = 14;
+      for (const r of all) {
+        ctx.beginPath();
+        ctx.roundRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, 7);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
-    function updateBoxNote() {
-      boxNote.textContent = boxes.length
-        ? `${boxes.length} area${boxes.length > 1 ? 's' : ''} marked · Backspace with no text removes the last`
-        : 'Nothing marked: the whole screen is sent';
+    function renderMarks() {
+      marks.replaceChildren(...boxes.map(norm).map((r, i) => h('div', {
+        class: 'mark', style: `left: ${r.x}px; top: ${r.y}px; width: ${r.w}px; height: ${r.h}px;`,
+      },
+      boxes.length > 1 ? h('span', { class: 'num', text: String(i + 1) }) : null,
+      h('button', {
+        type: 'button', class: 'remove', title: 'Remove this mark', 'aria-label': `Remove mark ${i + 1}`,
+        onclick: () => {
+          boxes.splice(i, 1);
+          refresh();
+          input.focus({ preventScroll: true });
+        },
+      }, icon('x', 13)))));
+    }
+
+    function refresh() {
+      draw();
+      renderMarks();
+      shotLabel.textContent = boxes.length ? plural(boxes.length, 'area marked', 'areas marked') : 'Whole screen';
+      hintText.textContent = boxes.length ? 'Drag to mark another area' : 'Drag over the problem to mark it';
     }
 
     const clamp = (v, max) => Math.max(0, Math.min(max, v));
@@ -212,8 +402,7 @@
       const r = norm(drag);
       if (r.w >= 6 && r.h >= 6) boxes.push(drag);
       drag = null;
-      draw();
-      updateBoxNote();
+      refresh();
       input.focus({ preventScroll: true });
     };
     canvas.addEventListener('pointerup', endDrag);
@@ -223,11 +412,11 @@
       if (event.key === 'Backspace' && !input.value && boxes.length) {
         event.preventDefault();
         boxes.pop();
-        draw();
-        updateBoxNote();
+        refresh();
       }
     });
 
+    // ---- filing
     function nudge(el) {
       el.classList.remove('nudge');
       void el.offsetWidth;
@@ -248,9 +437,9 @@
         boxes: boxes.map(norm), viewport: { width: W, height: H },
       };
       closeCapture();
-      showToast({ state: 'busy', text: 'Filing bug…' });
+      showToast({ state: 'busy', title: 'Filing bug…', text: title });
       chrome.runtime.sendMessage(message).catch(() => {
-        showToast({ state: 'error', text: 'Quick Bug was updated or reloaded. Reload this page and capture again.' });
+        showToast({ state: 'error', title: 'Quick Bug was updated', text: 'Reload this page, then capture the bug again.' });
       });
     }
 
@@ -269,7 +458,8 @@
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopImmediatePropagation();
-        cancel();
+        if (openList) closePanel();
+        else cancel();
       } else if (!event.composedPath().includes(host)) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -280,7 +470,9 @@
     for (const type of ['keydown', 'keyup', 'keypress', 'input', 'beforeinput', 'paste', 'copy', 'cut', 'focusin', 'focusout']) {
       host.addEventListener(type, (event) => event.stopPropagation());
     }
-    host.addEventListener('wheel', (event) => event.preventDefault(), { passive: false });
+    host.addEventListener('wheel', (event) => {
+      if (!event.composedPath().includes(panel)) event.preventDefault();
+    }, { passive: false });
 
     capture = {
       focus: () => input.focus({ preventScroll: true }),
@@ -295,8 +487,7 @@
       },
     };
 
-    updateBoxNote();
-    draw();
+    refresh();
     input.focus({ preventScroll: true });
     requestAnimationFrame(() => capture?.focus());
     try {
@@ -314,27 +505,77 @@
     open.close();
   }
 
-  function showToast({ state = 'ok', text = '', url, linkText, action }) {
+  // ---- corner messages
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // not a secure page, or no clipboard access: fall back to a hidden text box
+      const area = h('textarea', { style: 'position: fixed; top: 0; left: 0; opacity: 0;' });
+      area.value = text;
+      toastUi?.root.append(area);
+      area.select();
+      const ok = document.execCommand('copy');
+      area.remove();
+      return ok;
+    }
+  }
+
+  function showToast({ state = 'ok', title = '', text = '', url, linkText, action }) {
+    if (!title) [title, text] = [text, ''];
     if (!toastUi?.host.isConnected) {
       const host = mountHost('inset: auto; right: 16px; bottom: 16px; width: auto; height: auto;');
       const root = host.attachShadow({ mode: 'open' });
       const box = h('div', { class: 'toast', role: 'status', 'aria-live': 'polite' });
+      box.addEventListener('mouseenter', () => {
+        clearTimeout(toastTimer);
+        box.classList.add('held');
+      });
+      box.addEventListener('mouseleave', () => {
+        box.classList.remove('held');
+        restartToastTimer();
+      });
       root.append(h('style', { text: TOAST_CSS }), box);
-      toastUi = { host, box };
+      toastUi = { host, root, box, life: 0 };
     }
-    const icon = state === 'busy' ? h('span', { class: 'spinner' }) : { ok: '✓', warn: '!', error: '×' }[state] || '';
-    const parts = [h('span', { class: `icon ${state}` }, icon), h('span', { class: 'text', text })];
-    if (url) parts.push(h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', text: linkText || 'Open' }));
+    const badge = h('span', { class: `badge ${state}` },
+      state === 'busy' ? h('span', { class: 'spinner' })
+        : state === 'rec' ? h('span', { class: 'rec' })
+          : icon({ ok: 'check', warn: 'clock', error: 'alert' }[state] || 'check', 16));
+    const body = h('div', { class: 'body' }, h('div', { class: 'title', text: title }), text ? h('div', { class: 'text', text }) : null);
+    const actions = [];
+    if (url) {
+      actions.push(h('a', { class: 'btn primary', href: url, target: '_blank', rel: 'noopener noreferrer' },
+        h('span', { text: linkText || 'Open' }), icon('external', 14)));
+      const copyLabel = h('span', { text: 'Copy link' });
+      actions.push(h('button', {
+        type: 'button', class: 'btn',
+        onclick: async () => {
+          copyLabel.textContent = (await copyText(url)) ? 'Copied' : "Couldn't copy";
+        },
+      }, icon('copy', 14), copyLabel));
+    }
     if (action === 'settings') {
-      parts.push(h('button', {
-        type: 'button', class: 'action', text: linkText || 'Settings',
-        onclick: () => chrome.runtime.sendMessage({ type: 'qb:open-settings' }).catch(() => {}),
-      }));
+      actions.push(h('button', { type: 'button', class: 'btn', onclick: openSettings }, icon('settings', 14), h('span', { text: linkText || 'Settings' })));
     }
-    parts.push(h('button', { type: 'button', class: 'close', 'aria-label': 'Dismiss', text: '×', onclick: hideToast }));
-    toastUi.box.replaceChildren(...parts);
+    if (actions.length) body.append(h('div', { class: 'actions' }, actions));
+    const close = h('button', { type: 'button', class: 'close', 'aria-label': 'Dismiss', onclick: hideToast }, icon('x', 16));
+    toastUi.box.className = `toast ${state}`;
+    toastUi.box.replaceChildren(badge, body, close, h('span', { class: 'life' }));
+    toastUi.life = state === 'busy' ? 0 : state === 'ok' || state === 'rec' ? 7000 : 15000;
+    restartToastTimer();
+  }
+
+  function restartToastTimer() {
     clearTimeout(toastTimer);
-    if (state !== 'busy') toastTimer = setTimeout(hideToast, state === 'ok' ? 7000 : 15000);
+    if (!toastUi?.life) return;
+    const bar = toastUi.box.querySelector('.life');
+    bar.style.animation = 'none';
+    void bar.offsetWidth;
+    bar.style.animation = `life ${toastUi.life}ms linear forwards`;
+    toastTimer = setTimeout(hideToast, toastUi.life);
   }
 
   function hideToast() {
@@ -344,50 +585,114 @@
     toastUi = null;
   }
 
-  const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+  const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+  const MONO = 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace';
 
+  // One look for every site: a dark dock with the brand red for marks and the main action.
   const CAPTURE_CSS = `
-    .stage { position: fixed; inset: 0; overflow: hidden; cursor: crosshair; font: 14px/1.45 ${FONT}; color: #0f172a; user-select: none; }
-    .stage-canvas { position: absolute; left: 0; top: 0; }
-    .hint { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); padding: 6px 14px; border-radius: 999px;
-      background: rgba(15, 23, 42, .9); color: #fff; font-size: 13px; white-space: nowrap; pointer-events: none; }
-    .bar { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); box-sizing: border-box;
-      width: min(660px, calc(100vw - 32px)); padding: 12px; border-radius: 14px; background: #fff;
-      box-shadow: 0 12px 48px rgba(0, 0, 0, .35); cursor: auto; user-select: text; }
-    .row { display: flex; gap: 8px; }
-    input { font: inherit; color: inherit; box-sizing: border-box; outline: none; }
-    .title { flex: 1; min-width: 0; padding: 10px 12px; font-size: 16px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; }
-    .title:focus, .repo-input:focus { border-color: #e5484d; box-shadow: 0 0 0 3px rgba(229, 72, 77, .2); }
-    .send { padding: 0 16px; border: 0; border-radius: 10px; background: #e5484d; color: #fff;
-      font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
-    .send:hover { background: #d63c41; }
-    .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 8px; font-size: 12px; color: #475569; }
-    .repo-input { width: 190px; margin-left: 4px; padding: 3px 7px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12px; background: #fff; }
-    .link { padding: 0; border: 0; background: none; color: #e5484d; font: inherit; text-decoration: underline; cursor: pointer; }
-    .good { color: #15803d; }
-    .warn { margin-top: 8px; font-size: 12px; color: #b45309; }
-    .nudge { animation: nudge .3s; border-color: #e5484d !important; }
+    [hidden] { display: none !important; }
+    .stage { position: fixed; inset: 0; overflow: hidden; cursor: crosshair; color: #f4f4f5; font: 14px/1.4 ${FONT}; user-select: none; -webkit-font-smoothing: antialiased; }
+    .shot { position: absolute; left: 0; top: 0; }
+    .marks { position: absolute; inset: 0; pointer-events: none; }
+    .mark { position: absolute; }
+    .num, .remove { position: absolute; top: -12px; display: grid; place-items: center; box-sizing: border-box; height: 24px; border-radius: 12px; box-shadow: 0 0 0 2px #fff, 0 4px 12px rgba(0, 0, 0, .35); }
+    .num { left: -12px; min-width: 24px; padding: 0 7px; background: #e5484d; color: #fff; font: 700 12px/1 ${FONT}; }
+    .remove { right: -12px; width: 24px; padding: 0; border: 0; background: #18181b; color: #fff; cursor: pointer; pointer-events: auto; }
+    .remove:hover { background: #e5484d; }
+    .hint { position: absolute; top: 16px; left: 0; right: 0; margin: 0 auto; width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; border: 1px solid rgba(255, 255, 255, .1); border-radius: 999px; background: rgba(20, 20, 24, .94); box-shadow: 0 10px 30px rgba(0, 0, 0, .35); font-size: 13px; white-space: nowrap; pointer-events: none; }
+    .hint > .i { color: #ff6b70; }
+    .keys { display: flex; align-items: center; gap: 6px; }
+    .sep { width: 1px; height: 16px; margin: 0 4px; background: rgba(255, 255, 255, .14); }
+    .dim { color: #a1a1aa; }
+    kbd { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; box-sizing: border-box; border: 1px solid rgba(255, 255, 255, .16); border-bottom-width: 2px; border-radius: 6px; background: rgba(255, 255, 255, .08); color: #fff; font: 600 11px/1 ${FONT}; }
+    .dock { position: absolute; left: 0; right: 0; bottom: 24px; margin: 0 auto; width: min(760px, calc(100vw - 32px)); box-sizing: border-box; padding: 10px; border: 1px solid rgba(255, 255, 255, .09); border-radius: 18px; background: #141418; box-shadow: 0 30px 80px rgba(0, 0, 0, .5), 0 0 0 1px rgba(0, 0, 0, .5); cursor: auto; user-select: text; animation: rise .2s ease-out; }
+    @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+    button, input { margin: 0; font: inherit; color: inherit; }
+    button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    .row { display: flex; align-items: center; gap: 8px; }
+    .title { flex: 1; min-width: 0; height: 48px; box-sizing: border-box; padding: 0 14px; border: 1px solid rgba(255, 255, 255, .1); border-radius: 12px; background: #1f1f25; color: #fff; font-size: 16px; outline: none; }
+    .title::placeholder, .repo-input::placeholder { color: #8b8b95; }
+    .title:focus, .repo-input:focus { border-color: rgba(255, 255, 255, .4); box-shadow: 0 0 0 3px rgba(255, 255, 255, .08); }
+    .send { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 12px 0 18px; border: 0; border-radius: 12px; background: #e5484d; color: #fff; font-size: 15px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+    .send:hover { background: #ef5257; }
+    .send kbd { border-color: rgba(255, 255, 255, .3); background: rgba(255, 255, 255, .16); }
+    .icon-btn { display: grid; place-items: center; flex: none; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: #a1a1aa; cursor: pointer; }
+    .icon-btn:hover { background: rgba(255, 255, 255, .08); color: #fff; }
+    .icon-btn.small { width: 28px; height: 28px; border-radius: 8px; }
+    .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+    .chip, .repo-name { display: inline-flex; align-items: center; gap: 6px; height: 30px; box-sizing: border-box; padding: 0 10px; border: 1px solid rgba(255, 255, 255, .08); border-radius: 9px; background: #1d1d23; color: #d4d4d8; font-size: 13px; font-weight: 500; white-space: nowrap; }
+    .chip .i, .repo-name .i { flex: none; color: #8b8b95; }
+    button.chip, .repo-name { cursor: pointer; }
+    button.chip:hover, .repo-name:hover { border-color: rgba(255, 255, 255, .18); background: #26262d; color: #fff; }
+    button.chip[aria-expanded="true"] { border-color: rgba(255, 255, 255, .3); background: #2b2b33; color: #fff; }
+    .chip.bad { color: #ffa4a7; }
+    .chip.bad .i { color: #ff6b70; }
+    .chip.video.on { color: #c5f2d9; }
+    .chip .action { color: #ff8f93; font-weight: 600; }
+    .chip:disabled { cursor: progress; }
+    button.chip.on { pointer-events: none; }
+    .repo { display: inline-flex; align-items: center; gap: 8px; }
+    .repo-name b { color: #fff; font-weight: 600; }
+    .repo .label { color: #a1a1aa; font-size: 13px; }
+    .repo-input { width: 210px; height: 30px; box-sizing: border-box; padding: 0 9px; border: 1px solid rgba(255, 255, 255, .16); border-radius: 9px; background: #1f1f25; color: #fff; font-size: 13px; outline: none; }
+    .divider { width: 1px; height: 18px; margin: 0 4px; background: rgba(255, 255, 255, .12); }
+    .rec { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #ff4d4f; box-shadow: 0 0 0 3px rgba(255, 77, 79, .22); animation: pulse 1.6s ease-in-out infinite; }
+    @keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(255, 77, 79, .06); } }
+    .spinner { flex: none; width: 14px; height: 14px; box-sizing: border-box; border: 2px solid rgba(255, 255, 255, .25); border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .notice { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 9px 12px; border-radius: 10px; background: rgba(255, 178, 36, .1); color: #ffd58a; font-size: 13px; }
+    .notice .i { flex: none; color: #ffb224; }
+    .link { flex: none; margin-left: auto; padding: 0; border: 0; background: none; color: #fff; font-weight: 600; text-decoration: underline; cursor: pointer; }
+    .panel { max-height: min(42vh, 360px); overflow: auto; margin: 0 0 10px; padding: 0 0 8px; border-bottom: 1px solid rgba(255, 255, 255, .08); overscroll-behavior: contain; }
+    .panel-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 2px 0 8px 8px; background: #141418; color: #fff; }
+    .panel-head .i { color: #8b8b95; }
+    .panel-note { color: #8b8b95; font-size: 13px; }
+    .panel-head .icon-btn { margin-left: auto; }
+    .lines { margin: 0; padding: 0; list-style: none; counter-reset: n; }
+    .lines li { display: flex; align-items: baseline; gap: 10px; padding: 6px 8px; border-radius: 8px; color: #e4e4e7; font: 13px/1.5 ${MONO}; overflow-wrap: anywhere; }
+    .lines li:nth-child(odd) { background: rgba(255, 255, 255, .03); }
+    .lines.steps li::before { counter-increment: n; content: counter(n); flex: none; min-width: 16px; color: #71717a; text-align: right; }
+    .line { flex: 1; min-width: 0; white-space: pre-wrap; }
+    .tag { flex: none; padding: 0 6px; border-radius: 5px; font: 600 12px/1.6 ${FONT}; }
+    .tag.error { background: rgba(255, 99, 105, .16); color: #ff9a9e; }
+    .tag.warn { background: rgba(255, 178, 36, .14); color: #ffcf70; }
+    .method { flex: none; color: #a1a1aa; font-weight: 600; }
+    .status { flex: 0 1 auto; max-width: 45%; color: #ff9a9e; text-align: right; }
+    .nudge { animation: nudge .3s; border-color: #e5484d !important; box-shadow: 0 0 0 3px rgba(229, 72, 77, .3) !important; }
     @keyframes nudge { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
-    @media (prefers-color-scheme: dark) {
-      .bar { background: #0f172a; color: #e2e8f0; }
-      .title, .repo-input { background: #1e293b; border-color: #334155; color: #f8fafc; }
-      .meta { color: #94a3b8; }
-      .good { color: #4ade80; }
-      .warn { color: #fbbf24; }
-    }`;
+    @media (max-width: 600px) {
+      .dock { bottom: 10px; width: calc(100vw - 16px); padding: 8px; }
+      .send kbd, .hint .keys, .divider { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) { .dock, .rec, .nudge, .spinner { animation: none; } }`;
 
   const TOAST_CSS = `
-    .toast { display: flex; align-items: center; gap: 10px; max-width: 440px; padding: 10px 10px 10px 14px; border-radius: 12px;
-      background: #0f172a; color: #f8fafc; box-shadow: 0 10px 30px rgba(0, 0, 0, .3); font: 14px/1.4 ${FONT}; }
-    .icon { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; font-size: 12px; font-weight: 700; }
-    .icon.ok { background: #16a34a; }
-    .icon.warn { background: #d97706; }
-    .icon.error { background: #dc2626; }
-    .spinner { width: 14px; height: 14px; box-sizing: border-box; border: 2px solid rgba(255, 255, 255, .35);
-      border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; }
+    .toast { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 12px; width: min(380px, calc(100vw - 32px)); box-sizing: border-box; padding: 14px 10px 14px 14px; overflow: hidden; border: 1px solid rgba(255, 255, 255, .09); border-radius: 16px; background: #141418; color: #f4f4f5; box-shadow: 0 20px 50px rgba(0, 0, 0, .35); font: 14px/1.4 ${FONT}; -webkit-font-smoothing: antialiased; animation: in .2s ease-out; }
+    @keyframes in { from { opacity: 0; transform: translateY(10px); } }
+    .badge { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; }
+    .badge.ok { background: rgba(61, 214, 140, .14); color: #3dd68c; }
+    .badge.warn { background: rgba(255, 178, 36, .14); color: #ffb224; }
+    .badge.error { background: rgba(255, 99, 105, .15); color: #ff6369; }
+    .badge.busy, .badge.rec { background: rgba(255, 255, 255, .06); }
+    .body { padding-top: 5px; }
+    .title { color: #fff; font-weight: 600; overflow-wrap: anywhere; }
+    .text { margin-top: 2px; color: #a1a1aa; font-size: 13px; overflow-wrap: anywhere; }
+    .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+    .btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; box-sizing: border-box; padding: 0 11px; border: 1px solid rgba(255, 255, 255, .12); border-radius: 8px; background: #1f1f25; color: #fff; font: 600 13px/1 ${FONT}; text-decoration: none; cursor: pointer; }
+    .btn:hover { background: #2a2a31; }
+    .btn.primary { border-color: transparent; background: #e5484d; }
+    .btn.primary:hover { background: #ef5257; }
+    .btn:focus-visible, .close:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    .close { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #8b8b95; cursor: pointer; }
+    .close:hover { background: rgba(255, 255, 255, .08); color: #fff; }
+    .spinner { width: 16px; height: 16px; box-sizing: border-box; border: 2px solid rgba(255, 255, 255, .18); border-top-color: #ff5a5f; border-radius: 50%; animation: spin .8s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
-    .text { flex: 1; }
-    a, .action { flex: none; padding: 0; border: 0; background: none; color: #fca5a5; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
-    a:hover, .action:hover { text-decoration: underline; }
-    .close { flex: none; padding: 0 4px; border: 0; background: none; color: #94a3b8; font: 18px/1 ${FONT}; cursor: pointer; }`;
+    .rec { width: 10px; height: 10px; border-radius: 50%; background: #ff4d4f; box-shadow: 0 0 0 4px rgba(255, 77, 79, .2); }
+    .life { position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; transform-origin: left; opacity: .6; }
+    .ok .life, .rec .life { background: #3dd68c; }
+    .warn .life { background: #ffb224; }
+    .error .life { background: #ff6369; }
+    .busy .life, .held .life { display: none; }
+    @keyframes life { to { transform: scaleX(0); } }
+    @media (prefers-reduced-motion: reduce) { .toast, .spinner { animation: none; } }`;
 })();

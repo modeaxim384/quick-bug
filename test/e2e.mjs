@@ -193,10 +193,36 @@ try {
   await check('asks which repo the first time', async () => {
     await page.locator('quick-bug-ui input.repo-input').waitFor({ timeout: 2000 });
   });
-  await page.mouse.move(100, 120);
-  await page.mouse.down();
-  await page.mouse.move(300, 260, { steps: 8 });
-  await page.mouse.up();
+  const drag = async (x1, y1, x2, y2) => {
+    await page.mouse.move(x1, y1);
+    await page.mouse.down();
+    await page.mouse.move(x2, y2, { steps: 8 });
+    await page.mouse.up();
+  };
+  const marks = page.locator('quick-bug-ui .mark');
+  await drag(100, 120, 300, 260);
+  await drag(520, 300, 720, 420);
+  await check('each marked area can be removed on its own', async () => {
+    assert.equal(await marks.count(), 2);
+    assert.match(await page.locator('quick-bug-ui .chips').textContent(), /2 areas marked/);
+    await marks.nth(1).locator('.remove').click();
+    assert.equal(await marks.count(), 1);
+    assert.match(await page.locator('quick-bug-ui .chips').textContent(), /1 area marked/);
+  });
+  await check('the capture screen shows what goes into the issue', async () => {
+    const chip = (list) => page.locator(`quick-bug-ui .chip[data-list=${list}]`);
+    assert.match(await chip('steps').textContent(), /^\d+ steps$/);
+    assert.match(await chip('console').textContent(), /^\d+ errors?$/);
+    assert.match(await chip('network').textContent(), /^\d+ failed requests?$/);
+    await chip('steps').click();
+    const panel = page.locator('quick-bug-ui .panel');
+    assert.match(await panel.textContent(), /Typed "Sam" into "Display name"/);
+    await page.screenshot({ path: path.join(outDir, 'capture-details.png') });
+    await chip('network').click();
+    assert.match(await panel.textContent(), /\/api\/save.*500 Internal Server Error/);
+    await chip('network').click();
+    assert.equal(await panel.isVisible(), false);
+  });
   await page.locator('quick-bug-ui input.repo-input').fill('acme/shop');
   await titleInput.click();
   const keysBefore = await page.evaluate(() => window.pageKeys);
@@ -285,6 +311,8 @@ try {
   await check('remembers the repo for this site', async () => {
     assert.equal(await page.locator('quick-bug-ui input.repo-input').count(), 0);
     assert.match(await page.locator('quick-bug-ui .repo').textContent(), /acme\/shop/);
+    await page.waitForTimeout(300); // let the dock finish sliding in
+    await page.screenshot({ path: path.join(outDir, 'capture-repo-known.png') });
   });
   await page.keyboard.press('Escape');
   await check('Esc closes the capture screen and throws the capture away', async () => {
@@ -352,8 +380,15 @@ try {
 
   // ------------------------------------------------------------ 5. instant replay on a real tab
   console.log('Instant replay');
-  await page.bringToFront();
-  await sw.evaluate(async (id) => globalThis.quickBug.toggleReplay(await chrome.tabs.get(id)), tabId);
+  await capture();
+  await check('the capture screen turns replay on', async () => {
+    const chip = page.locator('quick-bug-ui .chip.video');
+    assert.match(await chip.textContent(), /No video/);
+    await chip.click();
+    await until('recording', async () => /Recording/.test(await chip.textContent()));
+  });
+  await page.keyboard.press('Escape');
+  await until('capture screen closed', async () => (await titleInput.count()) === 0);
   const replayOn = await sw.evaluate(async (id) => (await chrome.storage.session.get('replayTabId')).replayTabId === id, tabId);
   await check('turns on with a REC badge', async () => {
     assert.ok(replayOn, `replay did not start: ${await toastText()}`);
@@ -363,7 +398,7 @@ try {
     await page.waitForTimeout(5000);
     await capture();
     await check('the capture screen says the video is attached', async () => {
-      assert.match(await page.locator('quick-bug-ui .meta').textContent(), /Last \d+ s of video attached/);
+      assert.match(await page.locator('quick-bug-ui .chip.video').textContent(), /^\d+ s video$/);
     });
     await titleInput.fill('Green box jitters');
     await page.keyboard.press('Enter');
