@@ -14,7 +14,7 @@ const DEFAULT_TITLE = 'Quick Bug: capture a bug';
 
 chrome.runtime.onInstalled.addListener(({ reason }) => {
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({ id: 'replay', title: 'Instant replay on/off for this tab', contexts: ['action'] });
+    chrome.contextMenus.create({ id: 'replay', title: 'Start or stop instant replay on this tab', contexts: ['action'] });
     chrome.contextMenus.create({ id: 'settings', title: 'Settings and recent bugs', contexts: ['action'] });
   });
   if (reason === 'install') chrome.runtime.openOptionsPage();
@@ -47,7 +47,9 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, change) => {
-  if (change.status === 'loading' && (await replayTab()) === tabId) showRecBadge(tabId);
+  if (!change.status || (await replayTab()) !== tabId) return;
+  if (change.status === 'loading') showRecBadge(tabId);
+  if (change.status === 'complete') showRecording(tabId, true); // a new page: show its Recording pill
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -71,6 +73,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return false;
     case 'qb:replay-on':
       return answer(sender.tab?.id ? startReplay(sender.tab.id) : Promise.resolve({ ok: false, error: 'no tab' }));
+    case 'qb:replay-off':
+      return answer(stopReplayIn(sender.tab?.id));
+    case 'qb:replay-state':
+      return answer(replayTab().then((id) => ({ on: Boolean(sender.tab?.id) && id === sender.tab.id })));
     case 'qb:retry':
       return answer(retryOne(message.id).then(() => ({ ok: true })));
     case 'qb:retry-all':
@@ -382,9 +388,13 @@ async function startReplay(tabId) {
     await ensureOffscreen();
     const result = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'replay:start', streamId, tabId });
     if (!result?.ok) throw new Error(result?.error || 'the recorder did not start');
-    if (current && current !== tabId) clearTabBadge(current);
+    if (current && current !== tabId) {
+      clearTabBadge(current);
+      showRecording(current, false);
+    }
     await chrome.storage.session.set({ replayTabId: tabId });
     showRecBadge(tabId);
+    await showRecording(tabId, true);
     return { ok: true };
   } catch (error) {
     console.error('Quick Bug: replay did not start', error);
@@ -395,7 +405,10 @@ async function startReplay(tabId) {
 async function stopReplay() {
   const current = await replayTab();
   await chrome.storage.session.set({ replayTabId: null });
-  if (current) clearTabBadge(current);
+  if (current) {
+    clearTabBadge(current);
+    showRecording(current, false);
+  }
   if (await hasOffscreen()) {
     await chrome.runtime.sendMessage({ target: 'offscreen', type: 'replay:stop' }).catch(() => {});
     await chrome.offscreen.closeDocument().catch(() => {});
@@ -406,11 +419,29 @@ async function replayEnded(tabId) {
   if ((await replayTab()) === tabId) await stopReplay();
 }
 
+// Stop pressed on the page: the Recording pill or the capture screen.
+async function stopReplayIn(tabId) {
+  if (tabId && (await replayTab()) === tabId) await stopReplay();
+  return { ok: true };
+}
+
+// The Recording pill, with its Stop button, sits on the page while instant replay records it.
+async function showRecording(tabId, on) {
+  try {
+    if (on) await injectUi(tabId);
+    const key = on ? (await shortcutLabels()).replay : '';
+    await chrome.tabs.sendMessage(tabId, { type: 'qb:recording', on, key }, { frameId: 0 });
+  } catch {
+    // a page we can't script, or the tab is gone
+  }
+}
+
 async function snapshotReplay(tabId, id) {
   if ((await replayTab()) !== tabId) return null;
   if (!(await hasOffscreen())) {
     await chrome.storage.session.set({ replayTabId: null });
     clearTabBadge(tabId);
+    showRecording(tabId, false);
     return null;
   }
   try {
@@ -433,7 +464,7 @@ async function refreshBadge() {
 function showRecBadge(tabId) {
   chrome.action.setBadgeBackgroundColor({ tabId, color: '#dc2626' }).catch(() => {});
   chrome.action.setBadgeText({ tabId, text: 'REC' }).catch(() => {});
-  chrome.action.setTitle({ tabId, title: 'Quick Bug: instant replay is on for this tab' }).catch(() => {});
+  chrome.action.setTitle({ tabId, title: 'Quick Bug is recording this tab for instant replay. Press Stop on the page, or right-click here.' }).catch(() => {});
 }
 
 async function clearTabBadge(tabId) {

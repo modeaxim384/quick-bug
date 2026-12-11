@@ -39,7 +39,15 @@ A message in the corner says *Filed #42 in owner/repo*, with buttons to open the
 
 ## Instant replay
 
-Press **⌥⇧R** (or right-click the icon → *Instant replay on/off for this tab*) on a tab to start recording it. You can also click **Turn on** next to *No video* in the capture screen: your next bug on that tab gets video. The icon shows a red **REC** on that tab. Quick Bug keeps only the last 30 seconds, in memory, so you can leave it running while you test. When you file a bug, those 30 seconds are attached as a video. Press **⌥⇧R** again to stop.
+Press **⌥⇧R** (or right-click the icon → *Start or stop instant replay on this tab*) on a tab to start recording it. You can also click **Turn on** next to *No video* in the capture screen: your next bug on that tab gets video. Quick Bug keeps only the last 30 seconds, in memory, so you can leave it running while you test. When you file a bug, those 30 seconds are attached as a video.
+
+While it records, a small **Recording** pill sits in the bottom-left corner of the page, and the icon shows a red **REC**. To stop, do any of these:
+
+- click **Stop** on the pill
+- click **Stop** next to the video in the capture screen
+- press **⌥⇧R** again
+
+The pill is left out of your screenshots, but it does show in the replay video.
 
 Replay records one tab at a time, video only (no sound), and turns off when you close the tab or quit Chrome.
 

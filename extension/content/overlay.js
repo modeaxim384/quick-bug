@@ -15,6 +15,10 @@
   let capture = null; // the open capture screen
   let toastUi = null;
   let toastTimer = 0;
+  let recording = false; // instant replay is recording this tab
+  let replayKey = ''; // its shortcut, for the Stop button's tooltip
+  let pillUi = null; // the Recording pill, with its Stop button
+  let pillPause = 0; // set while the pill is out of the way for a screenshot
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     switch (message?.type) {
@@ -26,6 +30,7 @@
           return false;
         }
         hideToast();
+        pausePill();
         let answered = false;
         const answer = () => {
           if (!answered) sendResponse({ open: false });
@@ -41,6 +46,10 @@
         return false;
       case 'qb:toast':
         showToast(message);
+        sendResponse({ ok: true });
+        return false;
+      case 'qb:recording':
+        setRecording(Boolean(message.on), message.key);
         sendResponse({ ok: true });
         return false;
       default:
@@ -266,38 +275,58 @@
       return chip;
     });
 
-    const video = opts.clip
-      ? h('span', { class: 'chip video on', title: 'The last seconds of this tab, as video' },
-        h('span', { class: 'dot video' }), h('span', { text: `${opts.clip.seconds} s video` }))
-      : opts.replayOn
-        ? h('span', { class: 'chip video on', title: 'Instant replay just started on this tab' },
-          h('span', { class: 'rec' }), h('span', { text: 'Recording for your next bug' }))
-        : h('button', {
-        type: 'button', class: 'chip video off',
-        title: `Instant replay keeps the last 30 seconds of this tab as video${keys.replay ? ` (${keys.replay})` : ''}`,
-        onclick: turnOnReplay,
-      }, h('span', { text: 'No video' }), h('span', { class: 'action', text: 'Turn on' }));
+    // This bug's video, and a Turn on or Stop for instant replay beside it.
+    let videoState = '';
+    let video = videoItem(opts.replayOn ? 'recording' : 'off');
+    function setVideo(state, error) {
+      const next = videoItem(state, error);
+      video.replaceWith(next);
+      video = next;
+    }
+    function videoItem(state, error) {
+      videoState = state;
+      const clipText = opts.clip ? `${opts.clip.seconds} s video` : '';
+      const label = (text) => h('span', { class: 'label', text });
+      if (state === 'starting') return h('span', { class: 'chip video' }, h('span', { class: 'spinner' }), label('Starting replay…'));
+      if (state === 'recording') {
+        return h('span', {
+          class: 'chip video on',
+          title: clipText ? 'The last seconds of this tab, as video. Instant replay is still recording.' : 'Instant replay is recording this tab. Your next bug includes the last 30 seconds as video.',
+        }, h('span', { class: 'rec' }), label(clipText || 'Recording for your next bug'),
+        h('button', {
+          type: 'button', class: 'action stop', title: `Stop instant replay on this tab${keys.replay ? ` (${keys.replay})` : ''}`, onclick: stopReplay,
+        }, h('span', { class: 'square' }), h('span', { text: 'Stop' })));
+      }
+      if (clipText) return h('span', { class: 'chip video', title: 'The last seconds of this tab, as video' }, h('span', { class: 'dot video' }), label(clipText));
+      return h('button', {
+        type: 'button', class: 'chip video off', onclick: turnOnReplay,
+        title: error || `Instant replay keeps the last 30 seconds of this tab as video${keys.replay ? ` (${keys.replay})` : ''}`,
+      }, label(state === 'failed' ? "Replay didn't start" : 'No video'), h('span', { class: 'action', text: state === 'failed' ? 'Try again' : 'Turn on' }));
+    }
 
-    async function turnOnReplay(event) {
-      const chip = event.currentTarget;
-      chip.disabled = true;
-      chip.replaceChildren(h('span', { class: 'spinner' }), h('span', { text: 'Starting replay…' }));
+    async function turnOnReplay() {
+      setVideo('starting');
       let result;
       try {
         result = await chrome.runtime.sendMessage({ type: 'qb:replay-on' });
       } catch (error) {
         result = { ok: false, error: error.message };
       }
-      if (result?.ok) {
-        chip.className = 'chip video on';
-        chip.title = 'Instant replay is on for this tab';
-        chip.tabIndex = -1;
-        chip.replaceChildren(h('span', { class: 'rec' }), h('span', { text: 'Recording for your next bug' }));
-      } else {
-        chip.disabled = false;
-        chip.title = result?.error || '';
-        chip.replaceChildren(h('span', { text: "Replay didn't start" }), h('span', { class: 'action', text: 'Try again' }));
+      if (capture !== self) return;
+      setVideo(result?.ok ? 'recording' : 'failed', result?.error);
+      input.focus({ preventScroll: true });
+    }
+
+    async function stopReplay(event) {
+      event.currentTarget.disabled = true;
+      try {
+        await chrome.runtime.sendMessage({ type: 'qb:replay-off' });
+      } catch {
+        // Quick Bug was reloaded: nothing is recording any more
       }
+      recording = false;
+      if (capture !== self) return;
+      setVideo('off');
       input.focus({ preventScroll: true });
     }
 
@@ -472,8 +501,12 @@
       if (!event.composedPath().includes(panel)) event.preventDefault();
     }, { passive: false });
 
-    capture = {
+    const self = {
       focus: () => input.focus({ preventScroll: true }),
+      // Instant replay started or stopped some other way, like its shortcut
+      recording(on) {
+        if (videoState !== 'starting' && on !== (videoState === 'recording')) setVideo(on ? 'recording' : 'off');
+      },
       close() {
         window.removeEventListener('keydown', onKey, true);
         removeHost(host);
@@ -484,6 +517,12 @@
         }
       },
     };
+    capture = self;
+    recording = Boolean(opts.replayOn);
+    replayKey = keys.replay || replayKey;
+    clearTimeout(pillPause);
+    pillPause = 0;
+    syncPill();
 
     refresh();
     input.focus({ preventScroll: true });
@@ -501,7 +540,78 @@
     const open = capture;
     capture = null;
     open.close();
+    syncPill();
   }
+
+  // ---- the Recording pill: in a corner of the page while instant replay records this tab
+
+  function setRecording(on, key) {
+    recording = on;
+    if (key !== undefined) replayKey = key || '';
+    capture?.recording(on);
+    syncPill();
+  }
+
+  // Out of the way for a screenshot, and back on its own if no capture screen opens.
+  function pausePill() {
+    clearTimeout(pillPause);
+    pillPause = setTimeout(() => {
+      pillPause = 0;
+      syncPill();
+    }, 5000);
+    syncPill();
+  }
+
+  function syncPill() {
+    // A narrow window has no room for both: a corner message hides the pill until it goes.
+    const crowded = Boolean(toastUi) && innerWidth < 600;
+    const show = recording && alive() && !capture && !pillPause && !crowded;
+    if (show && !pillUi?.host.isConnected) mountPill();
+    else if (!show && pillUi) {
+      clearInterval(pillUi.watch);
+      removeHost(pillUi.host);
+      pillUi = null;
+    }
+  }
+
+  function mountPill() {
+    const host = mountHost('inset: auto; left: 16px; bottom: 16px; width: auto; height: auto;');
+    const root = host.attachShadow({ mode: 'open' });
+    const stop = h('button', {
+      type: 'button', class: 'stop', 'aria-label': 'Stop instant replay',
+      title: `Stop instant replay on this tab${replayKey ? ` (${replayKey})` : ''}`,
+      onclick: async () => {
+        stop.disabled = true;
+        try {
+          await chrome.runtime.sendMessage({ type: 'qb:replay-off' });
+        } catch {
+          // Quick Bug was reloaded: nothing is recording any more
+        }
+        setRecording(false);
+      },
+    }, h('span', { class: 'square' }), h('span', { text: 'Stop' }));
+    root.append(h('style', { text: PILL_CSS }), h('div', {
+      class: 'pill', title: 'Quick Bug keeps the last 30 seconds of this tab, so your next bug includes them as video',
+    }, h('span', { class: 'rec' }), h('span', { class: 'label', text: 'Recording' }), stop));
+    for (const type of ['keydown', 'keyup', 'keypress', 'focusin', 'focusout']) {
+      host.addEventListener(type, (event) => event.stopPropagation());
+    }
+    // If Quick Bug is reloaded or removed, the recording stops with it: take the pill away too.
+    const watch = setInterval(() => {
+      if (alive()) return;
+      recording = false;
+      syncPill();
+    }, 2000);
+    pillUi = { host, watch };
+  }
+
+  // Back from the back/forward cache: recording may have stopped meanwhile.
+  addEventListener('pageshow', (event) => {
+    if (!event.persisted || !alive()) return;
+    chrome.runtime.sendMessage({ type: 'qb:replay-state' })
+      .then((state) => setRecording(Boolean(state?.on)))
+      .catch(() => setRecording(false));
+  });
 
   // ---- corner messages
 
@@ -540,7 +650,7 @@
     }
     const badge = h('span', { class: `badge ${state}` },
       state === 'busy' ? h('span', { class: 'spinner' })
-        : state === 'rec' ? h('span', { class: 'rec' })
+        : state === 'rec' ? h('span', { class: 'rec-dot' })
           : icon({ ok: 'check', warn: 'clock', error: 'alert' }[state] || 'check', 16));
     const body = h('div', { class: 'body' }, h('div', { class: 'title', text: title }), text ? h('div', { class: 'text', text }) : null);
     const actions = [];
@@ -564,6 +674,7 @@
     toastUi.box.replaceChildren(badge, body, close, h('span', { class: 'life' }));
     toastUi.life = state === 'busy' ? 0 : state === 'ok' || state === 'rec' ? 7000 : 15000;
     restartToastTimer();
+    syncPill();
   }
 
   function restartToastTimer() {
@@ -581,6 +692,7 @@
     if (!toastUi) return;
     removeHost(toastUi.host);
     toastUi = null;
+    syncPill();
   }
 
   const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
@@ -640,7 +752,11 @@
     .dot.video { background: #2563eb; }
     .chip .action { color: #2563eb; font-weight: 600; }
     .chip:disabled { cursor: progress; }
-    button.chip.on { pointer-events: none; }
+    .chip.video.on { padding-right: 3px; }
+    .stop { display: inline-flex; align-items: center; gap: 6px; height: 24px; margin-left: 2px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; cursor: pointer; transition: background .15s; }
+    .stop:hover { background: rgba(37, 99, 235, .1); }
+    .stop:disabled { opacity: .6; cursor: progress; }
+    .square { flex: none; width: 8px; height: 8px; border-radius: 2px; background: currentColor; }
     .rec { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, .18); animation: pulse 1.6s ease-in-out infinite; }
     @keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(239, 68, 68, .05); } }
     .spinner { flex: none; width: 13px; height: 13px; box-sizing: border-box; border: 2px solid rgba(37, 99, 235, .2); border-top-color: #2563eb; border-radius: 50%; animation: spin .8s linear infinite; }
@@ -672,6 +788,22 @@
     }
     @media (prefers-reduced-motion: reduce) { .dock, .rec, .nudge, .spinner { animation: none; } }`;
 
+  const PILL_CSS = `
+    .pill { display: inline-flex; align-items: center; gap: 8px; height: 36px; box-sizing: border-box; padding: 0 4px 0 14px; border-radius: 999px;
+      background: rgba(255, 255, 255, .78); -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%);
+      border: 1px solid rgba(255, 255, 255, .65); box-shadow: 0 0 0 1px rgba(15, 23, 42, .07), 0 6px 20px rgba(15, 23, 42, .14), inset 0 1px 0 rgba(255, 255, 255, .7);
+      color: #0f172a; font: 600 13px/1 ${FONT}; -webkit-font-smoothing: antialiased; user-select: none; animation: in .22s cubic-bezier(.2, .8, .2, 1); }
+    @keyframes in { from { opacity: 0; transform: translateY(8px); } }
+    .rec { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, .18); animation: pulse 1.6s ease-in-out infinite; }
+    @keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(239, 68, 68, .05); } }
+    .label { padding-right: 6px; border-right: 1px solid rgba(15, 23, 42, .1); line-height: 18px; }
+    .stop { display: inline-flex; align-items: center; gap: 6px; height: 28px; margin: 0; padding: 0 12px 0 10px; border: 0; border-radius: 999px; background: transparent; color: #1d4ed8; font: inherit; cursor: pointer; transition: background .15s; }
+    .stop:hover { background: rgba(37, 99, 235, .1); }
+    .stop:focus-visible { outline: 2px solid #3b82f6; outline-offset: 1px; }
+    .stop:disabled { opacity: .6; cursor: progress; }
+    .square { flex: none; width: 8px; height: 8px; border-radius: 2px; background: currentColor; }
+    @media (prefers-reduced-motion: reduce) { .pill, .rec { animation: none; } }`;
+
   const TOAST_CSS = `
     .toast { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 12px; width: min(380px, calc(100vw - 32px)); box-sizing: border-box; padding: 14px 10px 14px 14px; overflow: hidden; border-radius: 18px; ${GLASS} color: #0f172a; font: 14px/1.4 ${FONT}; -webkit-font-smoothing: antialiased; animation: in .22s cubic-bezier(.2, .8, .2, 1); }
     @keyframes in { from { opacity: 0; transform: translateY(10px) scale(.98); } }
@@ -693,12 +825,12 @@
     .close:hover { background: rgba(15, 23, 42, .06); color: #0f172a; }
     .spinner { width: 16px; height: 16px; box-sizing: border-box; border: 2px solid rgba(37, 99, 235, .2); border-top-color: #2563eb; border-radius: 50%; animation: spin .8s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
-    .rec { width: 10px; height: 10px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 4px rgba(239, 68, 68, .18); }
+    .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 4px rgba(239, 68, 68, .18); }
     .life { position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; transform-origin: left; opacity: .7; }
-    .ok .life { background: #22c55e; }
-    .rec .life { background: #3b82f6; }
-    .warn .life { background: #f59e0b; }
-    .error .life { background: #f43f5e; }
+    .toast.ok .life { background: #22c55e; }
+    .toast.rec .life { background: #3b82f6; }
+    .toast.warn .life { background: #f59e0b; }
+    .toast.error .life { background: #f43f5e; }
     .busy .life, .held .life { display: none; }
     @keyframes life { to { transform: scaleX(0); } }
     @media (prefers-reduced-motion: reduce) { .toast, .spinner { animation: none; } }`;

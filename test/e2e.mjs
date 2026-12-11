@@ -380,32 +380,51 @@ try {
 
   // ------------------------------------------------------------ 5. instant replay on a real tab
   console.log('Instant replay');
+  const pill = page.locator('quick-bug-ui .pill');
+  const videoChip = page.locator('quick-bug-ui .chip.video');
+  const replayTabNow = () => sw.evaluate(async () => (await chrome.storage.session.get('replayTabId')).replayTabId);
+  const badgeOf = () => sw.evaluate((id) => chrome.action.getBadgeText({ tabId: id }), tabId);
+  const toggleReplay = () => sw.evaluate(async (id) => globalThis.quickBug.toggleReplay(await chrome.tabs.get(id)), tabId);
   await capture();
-  await check('the capture screen turns replay on', async () => {
-    const chip = page.locator('quick-bug-ui .chip.video');
-    assert.match(await chip.textContent(), /No video/);
-    await chip.click();
-    await until('recording', async () => /Recording/.test(await chip.textContent()));
+  await check('the capture screen turns replay on, with a Stop beside it', async () => {
+    assert.match(await videoChip.textContent(), /No video/);
+    await videoChip.click();
+    await until('recording', async () => /Recording/.test(await videoChip.textContent()));
+    assert.equal(await videoChip.locator('.stop').count(), 1);
+  });
+  await check('the Recording pill waits until the capture screen closes', async () => {
+    assert.equal(await pill.count(), 0);
   });
   await page.keyboard.press('Escape');
   await until('capture screen closed', async () => (await titleInput.count()) === 0);
-  const replayOn = await sw.evaluate(async (id) => (await chrome.storage.session.get('replayTabId')).replayTabId === id, tabId);
+  const replayOn = (await replayTabNow()) === tabId;
   await check('turns on with a REC badge', async () => {
     assert.ok(replayOn, `replay did not start: ${await toastText()}`);
-    assert.equal(await sw.evaluate((id) => chrome.action.getBadgeText({ tabId: id }), tabId), 'REC');
+    assert.equal(await badgeOf(), 'REC');
   });
   if (replayOn) {
+    await check('a Recording pill with Stop sits in the corner of the page', async () => {
+      await pill.waitFor({ timeout: 5000 });
+      assert.match(await pill.textContent(), /Recording\s*Stop/);
+      const seen = await inspectPng(await page.screenshot({ path: path.join(outDir, 'recording-pill.png') }), 35, 766);
+      assert.ok(seen.red > 0, 'the pill is not where the screenshot check looks');
+    });
     await page.waitForTimeout(5000);
     await capture();
-    await check('the capture screen says the video is attached', async () => {
-      assert.match(await page.locator('quick-bug-ui .chip.video').textContent(), /^\d+ s video$/);
+    await check('the pill is out of the way while capturing', async () => {
+      assert.equal(await pill.count(), 0);
+    });
+    await check('the capture screen offers Stop beside the attached video', async () => {
+      assert.match(await videoChip.locator('.label').textContent(), /^\d+ s video$/);
+      assert.equal(await videoChip.locator('.stop').count(), 1);
+      await page.screenshot({ path: path.join(outDir, 'capture-recording.png') });
     });
     await titleInput.fill('Green box jitters');
     await page.keyboard.press('Enter');
     const issue = await until('replay issue', () => github.state.issues.find((i) => i.title === 'Green box jitters'));
+    const files = github.filesOf(github.state.refs.get('acme/shop:bug-reports'));
     await check('issue links the replay and the video plays and seeks', async () => {
       assert.match(issue.body, /▶ \*\*\[Watch the last \d+ seconds\]\(.+\/replay\.webm\?raw=true\)\*\*/);
-      const files = github.filesOf(github.state.refs.get('acme/shop:bug-reports'));
       const webm = Object.entries(files).find(([p]) => p.endsWith('_green-box-jitters/replay.webm'))?.[1];
       assert.ok(webm, 'replay.webm committed');
       fs.writeFileSync(path.join(outDir, 'replay-tab.webm'), webm);
@@ -415,10 +434,53 @@ try {
       assert.ok(video.width > 0 && video.width <= 1280, `width ${video.width}`);
       assert.ok(video.lit > 0, 'the frame is black');
     });
-    await sw.evaluate(async (id) => globalThis.quickBug.toggleReplay(await chrome.tabs.get(id)), tabId);
-    await check('turns off again', async () => {
-      await until('replay off', async () => !(await sw.evaluate(() => chrome.storage.session.get('replayTabId'))).replayTabId);
-      assert.notEqual(await sw.evaluate((id) => chrome.action.getBadgeText({ tabId: id }), tabId), 'REC');
+    await check('the pill is left out of the screenshot', async () => {
+      const png = Object.entries(files).find(([p]) => p.endsWith('_green-box-jitters/screenshot.png'))?.[1];
+      assert.ok(png, 'screenshot.png committed');
+      assert.equal((await inspectPng(png, 35, 766)).red, 0);
+    });
+    await check('the pill comes back after filing and after the page reloads', async () => {
+      await pill.waitFor({ timeout: 5000 });
+      await page.reload();
+      await pill.waitFor({ timeout: 10_000 });
+    });
+    await check('Stop on the pill stops recording', async () => {
+      await pill.locator('.stop').click();
+      await until('replay off', async () => !(await replayTabNow()));
+      await until('pill gone', async () => (await pill.count()) === 0);
+      assert.notEqual(await badgeOf(), 'REC');
+    });
+
+    await toggleReplay();
+    await check('the shortcut starts it again, with the pill and a readable message', async () => {
+      await until('replay on', async () => (await replayTabNow()) === tabId);
+      await pill.waitFor({ timeout: 5000 });
+      assert.match(await toastText(), /Instant replay is on/);
+      const box = await page.locator('quick-bug-ui .toast').boundingBox();
+      assert.ok(box?.width > 250 && box?.height > 50, `the message is ${box?.width} x ${box?.height} px`);
+    });
+    await capture();
+    await check('Stop in the capture screen stops recording', async () => {
+      await videoChip.locator('.stop').click();
+      await until('replay off', async () => !(await replayTabNow()));
+      await until('Stop gone', async () => (await videoChip.locator('.stop').count()) === 0);
+      assert.match(await videoChip.locator('.label').textContent(), /^(No video|\d+ s video)$/);
+      assert.notEqual(await badgeOf(), 'REC');
+    });
+    await page.keyboard.press('Escape');
+    await check('no pill once the capture screen closes', async () => {
+      await until('capture screen closed', async () => (await titleInput.count()) === 0);
+      await page.waitForTimeout(300);
+      assert.equal(await pill.count(), 0);
+    });
+
+    await toggleReplay();
+    await until('replay on', async () => (await replayTabNow()) === tabId);
+    await toggleReplay();
+    await check('the shortcut stops it too', async () => {
+      await until('replay off', async () => !(await replayTabNow()));
+      await until('pill gone', async () => (await pill.count()) === 0);
+      assert.notEqual(await badgeOf(), 'REC');
     });
   }
 
