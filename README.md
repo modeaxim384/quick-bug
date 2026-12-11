@@ -1,13 +1,13 @@
 # Quick Bug
 
-A Chrome extension for manual testing. When something breaks, press **⌥⇧B**, drag a box over the problem, type one line and press **Enter**. Quick Bug files it as a GitHub issue in your app's repo with:
+A browser extension for manual testing, for Chrome and Chrome-based browsers (Edge, Brave, Arc), and Firefox. When something breaks, press **⌥⇧B**, drag a box over the problem, type one line and press **Enter**. Quick Bug files it as a GitHub issue in your app's repo with:
 
 - a screenshot with your boxes drawn in red
 - the page address, time, browser and window size
 - your last steps on the page (clicks, typing, page changes)
 - console errors and warnings
 - failed network requests
-- the last 30 seconds of video, if instant replay is on
+- the last 30 seconds of video, if instant replay is on (Chrome only)
 
 There's no server to run and nothing to install besides the extension.
 
@@ -22,6 +22,21 @@ There's no server to run and nothing to install besides the extension.
 3. **Reload any tabs** that were open before you installed Quick Bug, so it can record steps and errors in them.
 
 The first time you file a bug on a new site (say `http://localhost:3000`), Quick Bug asks which repo it belongs to and remembers it. You can change this under *Sites and repos* in the settings.
+
+## Firefox
+
+Firefox runs the same code, built into its own folder. It has everything except instant replay, because Firefox gives extensions no way to record a tab. Quick Bug needs Firefox 140 or later.
+
+```bash
+npm run build:firefox
+```
+
+This makes `dist/firefox/` and `dist/quick-bug-firefox-1.0.0.zip`.
+
+- **To try it:** open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…** and pick `dist/firefox/manifest.json`. Firefox removes it when it quits.
+- **To keep it installed:** Firefox only keeps add-ons signed by Mozilla. Sign in at [addons.mozilla.org/developers](https://addons.mozilla.org/developers/), choose **Submit a New Add-on**, pick **On your own** (unlisted, so it's not in the public store) and upload the zip. Install the signed `.xpi` it gives you by dragging it into Firefox.
+
+Then set it up as in steps 2 and 3 above. If the settings page shows *Let Quick Bug see your sites*, click **Allow**: Firefox lets you switch off an extension's access to websites, and without it bugs have no steps, console errors or failed requests. To change the capture shortcut, click **Change shortcuts** on the settings page.
 
 ## Filing a bug
 
@@ -88,6 +103,13 @@ npm test
 
 Use `HEADED=1 npm test` to watch it run. Screenshots, the issue text and videos from the last run are saved in `test/.out/`.
 
+The Firefox test builds the Firefox version, installs it in Playwright's Firefox as a temporary add-on and files bugs the same way:
+
+```bash
+npx playwright install firefox
+npm run test:firefox
+```
+
 ## Files
 
 ```
@@ -103,7 +125,8 @@ extension/
   lib/webm.js          writes the video file
   offscreen.*          runs the replay recorder
   options.*            the settings page
-test/                  automated test, fake GitHub and test page
+scripts/build-firefox.mjs  makes the Firefox version in dist/
+test/                  automated tests (Chrome and Firefox), fake GitHub and test page
 ```
 
 ## License

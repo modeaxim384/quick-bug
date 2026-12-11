@@ -2,10 +2,12 @@
   "name": "quick-bug",
   "version": "1.0.0",
   "private": true,
-  "description": "Quick Bug Chrome extension. The extension in ./extension has no dependencies; this file only sets up the automated test.",
+  "description": "Quick Bug browser extension (Chrome, and Firefox via npm run build:firefox). The extension in ./extension has no dependencies; this file sets up the build and the automated test.",
   "type": "module",
   "scripts": {
-    "test": "node test/e2e.mjs"
+    "test": "node test/e2e.mjs",
+    "build:firefox": "node scripts/build-firefox.mjs",
+    "test:firefox": "node test/firefox.mjs"
   },
   "devDependencies": {
     "playwright": "^1.66.0"

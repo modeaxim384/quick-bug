@@ -85,6 +85,7 @@ svg { flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-line
 .tile b { display: block; font-size: 15px; font-weight: 600; }
 .tile span { display: block; margin-top: 1px; color: var(--muted); font-size: 14px; }
 .how .link { grid-column: 1 / -1; justify-self: end; margin-top: -2px; }
+.how.single { grid-template-columns: 1fr; }
 
 kbd {
   display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 7px;
@@ -109,6 +110,8 @@ kbd.unset { color: var(--faint); font-size: 13px; letter-spacing: 0; }
   background: var(--accent-soft); color: var(--accent-text); font-size: 14px; font-weight: 700;
 }
 .step.done { background: var(--ok-soft); color: var(--ok); }
+.step.warn { background: var(--warn-soft); color: var(--warn); }
+.access .card-head { align-items: center; }
 .step svg { width: 16px; height: 16px; stroke-width: 2.6; }
 
 .count { padding: 0 8px; border-radius: 999px; background: rgba(15, 23, 42, 0.06); color: var(--muted); font-size: 12px; line-height: 20px; font-weight: 600; }

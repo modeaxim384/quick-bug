@@ -77,15 +77,44 @@ const cleanRepo = (value) => value.trim().replace(/^https?:\/\/[^/]+\//i, '').re
 async function renderShortcuts() {
   const commands = await chrome.commands.getAll();
   const show = (id, name) => {
+    const el = $(id);
+    if (!el) return; // the replay tile is gone in Firefox
     const key = commands.find((c) => c.name === name)?.shortcut;
-    $(id).textContent = key || 'Not set';
-    $(id).classList.toggle('unset', !key);
+    el.textContent = key || 'Not set';
+    el.classList.toggle('unset', !key);
   };
   show('#key-capture', 'capture-bug');
   show('#key-replay', 'toggle-replay');
 }
 
-$('#change-keys').addEventListener('click', () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }));
+// Instant replay needs Chrome's tab recording; Firefox has none, so its tile goes.
+if (!chrome.tabCapture) {
+  $('#replay-tile').remove();
+  $('.how').classList.add('single');
+}
+
+$('#change-keys').addEventListener('click', () => {
+  if (chrome.commands.openShortcutSettings) chrome.commands.openShortcutSettings(); // Firefox
+  else chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
+});
+
+// ---------------------------------------------------------------- site access
+
+// Firefox lets people switch off an extension's access to websites. Without it the
+// recorder can't run, so ask for it back.
+const ALL_SITES = { origins: ['<all_urls>'] };
+
+async function renderSiteAccess() {
+  const allowed = await chrome.permissions.contains(ALL_SITES).catch(() => true);
+  $('#site-access').hidden = allowed;
+}
+
+$('#allow-access').addEventListener('click', async () => {
+  await chrome.permissions.request(ALL_SITES).catch(() => false);
+  renderSiteAccess();
+});
+chrome.permissions.onAdded?.addListener(renderSiteAccess);
+chrome.permissions.onRemoved?.addListener(renderSiteAccess);
 
 // ---------------------------------------------------------------- GitHub
 
@@ -346,7 +375,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   }
 });
 
-await renderShortcuts();
+await Promise.all([renderShortcuts(), renderSiteAccess()]);
 await Promise.all([renderToken(), renderSites(), renderBugs(), renderAdvanced()]);
 testToken();
 setInterval(renderBugs, 60_000); // keep "x min ago" fresh

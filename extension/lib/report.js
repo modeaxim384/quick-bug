@@ -21,11 +21,14 @@ export function browserLabel(page = {}) {
     brands.find((b) => /Google Chrome|Microsoft Edge|Brave|Opera|Vivaldi/.test(b.brand)) ||
     brands.find((b) => b.brand === 'Chromium');
   let browser = named ? `${named.brand.replace(/^(Google|Microsoft) /, '')} ${named.version}` : '';
+  const ua = page.userAgent || '';
   if (!browser) {
-    const match = /Chrome\/(\d+)/.exec(page.userAgent || '');
-    browser = match ? `Chrome ${match[1]}` : 'Unknown browser';
+    const match = /(Firefox|Chrome)\/(\d+)/.exec(ua);
+    browser = match ? `${match[1]} ${match[2]}` : 'Unknown browser';
   }
-  return page.platform ? `${browser} on ${page.platform}` : browser;
+  // Firefox has no userAgentData, so take the system from the user agent.
+  const platform = page.platform || (/Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Macintosh/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : '');
+  return platform ? `${browser} on ${platform}` : browser;
 }
 
 function when(ts, timeZone) {
@@ -96,7 +99,8 @@ function networkSection(bug) {
 }
 
 // links: { screenshot, replay, folder } for the issue; report.md uses file names next to it.
-export function buildReport(bug, links) {
+// canReplay: false in browsers without instant replay (Firefox), where "replay was off" means nothing.
+export function buildReport(bug, links, { canReplay = true } = {}) {
   const page = bug.info?.page || {};
   const viewport = page.viewport
     ? `window ${page.viewport.width}×${page.viewport.height}${page.dpr && page.dpr !== 1 ? ` @${Number(page.dpr.toFixed(2))}x` : ''}`
@@ -117,7 +121,7 @@ export function buildReport(bug, links) {
       facts,
       missing,
       `![${shotAlt}](${screenshot})`,
-      seconds ? `▶ **[Watch the last ${seconds} seconds](${replay})**` : '_No replay: instant replay was off for this tab._',
+      seconds ? `▶ **[Watch the last ${seconds} seconds](${replay})**` : canReplay && '_No replay: instant replay was off for this tab._',
       stepsSection(bug),
       consoleSection(bug),
       networkSection(bug),

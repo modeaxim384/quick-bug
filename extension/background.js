@@ -1,4 +1,4 @@
-// Quick Bug service worker: takes captures, files them on GitHub, runs instant replay.
+// Quick Bug background (a service worker in Chrome, an event page in Firefox): takes captures, files them on GitHub, runs instant replay.
 import { getSettings, saveSettings } from './lib/settings.js';
 import { store } from './lib/store.js';
 import { createClient, commitFiles, createIssue, listRepos, blobToBase64, textToBase64, fileLinks } from './lib/github.js';
@@ -9,12 +9,14 @@ const FOLDER = 'bug-reports';
 const RETRY_ALARM = 'quick-bug-retry';
 const KEEP_FILED = 100;
 const DEFAULT_TITLE = 'Quick Bug: capture a bug';
+// Instant replay needs Chrome's tab recording. Firefox has no such API, so there Quick Bug works without video.
+const CAN_REPLAY = Boolean(chrome.tabCapture?.getMediaStreamId && chrome.offscreen);
 
 // ---------------------------------------------------------------- entry points
 
 chrome.runtime.onInstalled.addListener(({ reason }) => {
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({ id: 'replay', title: 'Start or stop instant replay on this tab', contexts: ['action'] });
+    if (CAN_REPLAY) chrome.contextMenus.create({ id: 'replay', title: 'Start or stop instant replay on this tab', contexts: ['action'] });
     chrome.contextMenus.create({ id: 'settings', title: 'Settings and recent bugs', contexts: ['action'] });
   });
   if (reason === 'install') chrome.runtime.openOptionsPage();
@@ -127,6 +129,7 @@ async function startCapture(tab) {
       repo: settings.siteRepos[origin] || '',
       lastRepo: settings.lastRepo,
       hasToken: Boolean(settings.token),
+      canReplay: CAN_REPLAY,
       replayOn: (await replayTab()) === tab.id,
       shortcuts: await shortcutLabels(),
       details: { steps: info.steps, console: info.console, network: info.network, missing: Boolean(info.missingRecorder) },
@@ -253,7 +256,7 @@ async function fileBug(bug, tabId) {
     const call = createClient(settings);
     const folder = `${FOLDER}/${folderName(bug)}`;
     const links = fileLinks({ webBase: settings.webBase, repo: bug.repo, branch: BRANCH, folder });
-    const report = buildReport(bug, { screenshot: links.file('screenshot.png'), replay: links.file('replay.webm'), folder: links.folder });
+    const report = buildReport(bug, { screenshot: links.file('screenshot.png'), replay: links.file('replay.webm'), folder: links.folder }, { canReplay: CAN_REPLAY });
 
     if (!bug.progress.commit) {
       const files = [
@@ -344,6 +347,7 @@ async function replayTab() {
 }
 
 async function hasOffscreen() {
+  if (!CAN_REPLAY) return false;
   const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
   return contexts.length > 0;
 }
@@ -364,7 +368,7 @@ async function ensureOffscreen() {
 }
 
 async function toggleReplay(tab) {
-  if (!tab?.id) return;
+  if (!tab?.id || !CAN_REPLAY) return;
   if ((await replayTab()) === tab.id) {
     await stopReplay();
     await notice(tab.id, { state: 'ok', title: 'Instant replay is off', text: 'Bugs from this tab no longer include video.' });
@@ -381,6 +385,7 @@ async function toggleReplay(tab) {
 
 // Also started from the capture screen's video chip: the capture gave Quick Bug access to this tab.
 async function startReplay(tabId) {
+  if (!CAN_REPLAY) return { ok: false, error: "This browser can't record tabs for instant replay." };
   try {
     const current = await replayTab();
     if (current === tabId && (await hasOffscreen())) return { ok: true }; // already recording this tab

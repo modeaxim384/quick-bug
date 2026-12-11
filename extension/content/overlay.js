@@ -276,9 +276,11 @@
     });
 
     // This bug's video, and a Turn on or Stop for instant replay beside it.
+    // Browsers without instant replay (Firefox) get no video item at all.
     let videoState = '';
-    let video = videoItem(opts.replayOn ? 'recording' : 'off');
+    let video = opts.canReplay === false && !opts.clip ? null : videoItem(opts.replayOn ? 'recording' : 'off');
     function setVideo(state, error) {
+      if (!video) return;
       const next = videoItem(state, error);
       video.replaceWith(next);
       video = next;

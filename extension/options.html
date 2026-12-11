@@ -26,7 +26,7 @@
           <span>Or click the toolbar icon.</span>
         </div>
       </div>
-      <div class="tile">
+      <div class="tile" id="replay-tile">
         <kbd id="key-replay" class="big">⌥⇧R</kbd>
         <div>
           <b>Instant replay</b>
@@ -34,6 +34,17 @@
         </div>
       </div>
       <button type="button" class="link" id="change-keys">Change shortcuts</button>
+    </section>
+
+    <section id="site-access" class="card access" aria-labelledby="access-title" hidden>
+      <div class="card-head">
+        <span class="step warn" aria-hidden="true"><span>!</span></span>
+        <div>
+          <h2 id="access-title">Let Quick Bug see your sites</h2>
+          <p>Without this, bugs have no steps, console errors or failed requests. Your browser asks once.</p>
+        </div>
+        <button type="button" id="allow-access" class="small">Allow</button>
+      </div>
     </section>
 
     <section class="card" aria-labelledby="github-title">
